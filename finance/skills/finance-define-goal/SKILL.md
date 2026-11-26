@@ -38,7 +38,7 @@ Ask for every missing field in one batch. Use `AskUserQuestion` for the fields w
 | Risk tolerance          | `low`, `medium` or `high`                                                            |
 | Largest tolerable loss  | The drop, in percent, the user can accept without selling in panic                   |
 | Markets                 | `US`, `MX` (BMV, Fibras), or both                                                    |
-| Holdings                | Each position held now: ticker, quantity, cost per unit. `None` is an answer         |
+| Holdings                | Each position held now: ticker, quantity, cost per unit. `None` is an answer. Offer [`finance-import-holdings`](../finance-import-holdings/SKILL.md) when the user has a statement |
 
 Record an override when the user changes a default from `objectives.md`.
 

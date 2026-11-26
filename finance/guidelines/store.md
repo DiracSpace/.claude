@@ -34,6 +34,7 @@ A skill writes only its own file. A skill that finds a file it needs missing nam
 - **Created once, never edited or deleted.** Before writing, list `journal/` and confirm the name is free; when it is taken, use the next free second. A correction is a new entry that says what it corrects.
 - **The latest entry stands alone.** It carries forward every open question from the one before it. A question is dropped only when this session resolved it, and the entry says how under Decisions.
 - **Holdings of record.** The Positions table in the latest entry is the user's holdings. Before the first entry, the holdings in `profile.md` are.
+- **Statements stay outside.** [`finance-import-holdings`](../skills/finance-import-holdings/SKILL.md) reads a broker statement and passes positions to the checkpoint. The store holds the positions and never the file, nor any account number, name or address from it.
 
 ## Every skill starts the same way
 
