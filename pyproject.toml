@@ -1,0 +1,31 @@
+[project]
+name = "claude-config"
+version = "0.1.0"
+description = "Personal Claude Code configuration: skills, rules and the Python scripts behind them."
+requires-python = ">=3.14"
+dependencies = []
+
+[dependency-groups]
+dev = [
+  "pytest>=9.0.0",
+  "ruff>=0.15.0",
+  "ty>=0.0.1",
+]
+
+[tool.uv]
+package = false
+exclude-newer = "7 days"
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "skills"]
+addopts = "-p no:cacheprovider"
+
+[tool.ruff]
+line-length = 120
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "UP", "W"]
+
+[tool.ty.environment]
+python-version = "3.14"
