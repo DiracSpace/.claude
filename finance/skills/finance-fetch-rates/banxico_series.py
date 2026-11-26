@@ -15,15 +15,18 @@ Series are named by alias or by SIE id:
     CETES28  SF60633   28-day CETES rate
     TIIE28   SF60648   28-day TIIE rate
 
-An alias also states a word its series title must contain. A title that lacks it is
-reported as a warning, because third-party sources disagree on some ids.
+A series named twice, by alias and by id, is fetched once. An alias also states a word
+its series title must contain. The check runs on every value served, fetched or cached,
+and a title that lacks the word is reported as a warning, because third-party sources
+disagree on some ids.
 
 Cache. A value that was fetched recently is served from the cache file, with no request,
 so the API is not queried for a number that has not changed. How long a value stays fresh
 depends on how often Banxico publishes it: FIX and TIIE28 are published once per business
 day (12 hours), CETES28 once per weekly auction (24 hours), any other id 12 hours.
 `--max-age-hours` overrides all of them and `--refresh` ignores the cache. When a refresh
-fails or is not allowed, the last cached value is served and marked `stale`.
+fails or is not allowed, the last cached value is served and marked `stale`. A damaged
+cache file is ignored and reported.
 
 Query limits. Banxico limits the "oportuna" queries this script sends to 80 requests per
 minute and 40,000 per day, and blocks the token when a limit is exceeded. The source is
@@ -31,7 +34,11 @@ https://www.banxico.org.mx/SieAPIRest/service/v1/doc/limiteConsultas. A ledger f
 the time of every request, so the limits hold across runs. The script stays at half of
 each limit, refuses a run that would pass it, and sends nothing while the service has the
 token blocked. A value served from the cache is not a request and does not count. The day
-is the calendar day in Mexico City.
+is the calendar day in Mexico City. A damaged ledger file means past usage is unknown, so
+that run is reported and cut to a quarter of the budgets.
+
+Both state files are written to a temporary file and renamed, so a crash cannot leave a
+half-written file. A state file that cannot be saved is reported and does not stop the run.
 
 Output JSON, on stdout and, with `--output`, in a file. Banxico asks that its data carry
 its name and web address, so `source` and `source_url` are part of the output.
@@ -84,6 +91,7 @@ OFFICIAL_PER_DAY = 40_000
 SAFETY_FRACTION = 0.5
 MINUTE_BUDGET = int(OFFICIAL_PER_MINUTE * SAFETY_FRACTION)
 DAY_BUDGET = int(OFFICIAL_PER_DAY * SAFETY_FRACTION)
+DAMAGED_LEDGER_SCALE = 0.25
 MINUTE = timedelta(minutes=1)
 # Mexico abolished daylight saving time in 2022, so Mexico City is a fixed UTC-6.
 MEXICO_CITY = timezone(timedelta(hours=-6))
@@ -99,6 +107,7 @@ ALIASES: dict[str, tuple[str, tuple[str, ...]]] = {
 }
 DEFAULT_SERIES = tuple(ALIASES)
 
+CACHE_KEYS = ("title", "date", "value", "queried_at")
 TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9]{64}$")
 SERIES_ID_PATTERN = re.compile(r"^[A-Za-z]{2}\d{1,6}$")
 
@@ -119,9 +128,8 @@ def stamp(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def read_json(path: Path | None) -> Any:
-    if path is None or not path.is_file():
-        return None
+def read_json(path: Path) -> Any:
+    """Return the file's JSON, or None when it cannot be read or parsed."""
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except OSError, ValueError:
@@ -130,7 +138,13 @@ def read_json(path: Path | None) -> Any:
 
 def write_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data), encoding="utf-8")
+    temporary = path.with_name(path.name + ".tmp")
+    try:
+        temporary.write_text(json.dumps(data), encoding="utf-8")
+        os.replace(temporary, path)
+    except OSError:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 @dataclass
@@ -140,33 +154,41 @@ class Ledger:
     path: Path | None = None
     requests: list[datetime] = field(default_factory=list)
     blocked_until: datetime | None = None
+    damaged: bool = False
 
     @classmethod
     def load(cls, path: Path | None, now: datetime) -> Ledger:
-        ledger = cls(path=path)
+        if path is None or not path.is_file():
+            return cls(path=path)
         data = read_json(path)
         if not isinstance(data, dict):
-            return ledger
+            return cls(path=path, damaged=True)
         try:
             stamps = [datetime.fromisoformat(item) for item in data.get("requests", [])]
             blocked = data.get("blocked_until")
-            ledger.blocked_until = datetime.fromisoformat(blocked) if blocked else None
+            blocked_until = datetime.fromisoformat(blocked) if blocked else None
         except ValueError, TypeError:
-            return cls(path=path)
-        ledger.requests = [item for item in stamps if now - item < LEDGER_KEEP]
-        return ledger
+            return cls(path=path, damaged=True)
+        return cls(
+            path=path,
+            requests=[item for item in stamps if now - item < LEDGER_KEEP],
+            blocked_until=blocked_until,
+        )
 
     def refusal(self, now: datetime, count: int) -> str | None:
         """Explain why `count` more requests must not be sent now, or return None."""
+        scale = DAMAGED_LEDGER_SCALE if self.damaged else 1
+        minute_budget = int(MINUTE_BUDGET * scale)
+        day_budget = int(DAY_BUDGET * scale)
         if self.blocked_until and now < self.blocked_until:
             return f"the service has the token blocked until {self.blocked_until.isoformat()}"
         in_minute = sum(1 for item in self.requests if now - item < MINUTE)
-        if in_minute + count > MINUTE_BUDGET:
-            return f"{in_minute} requests in the last minute and {count} more would pass the budget of {MINUTE_BUDGET}"
+        if in_minute + count > minute_budget:
+            return f"{in_minute} requests in the last minute and {count} more would pass the budget of {minute_budget}"
         today = now.astimezone(MEXICO_CITY).date()
         in_day = sum(1 for item in self.requests if item.astimezone(MEXICO_CITY).date() == today)
-        if in_day + count > DAY_BUDGET:
-            return f"{in_day} requests today and {count} more would pass the budget of {DAY_BUDGET}"
+        if in_day + count > day_budget:
+            return f"{in_day} requests today and {count} more would pass the budget of {day_budget}"
         return None
 
     def record(self, now: datetime) -> None:
@@ -193,22 +215,26 @@ class Cache:
 
     path: Path | None = None
     entries: dict[str, dict] = field(default_factory=dict)
+    damaged: bool = False
 
     @classmethod
     def load(cls, path: Path | None) -> Cache:
+        if path is None or not path.is_file():
+            return cls(path=path)
         data = read_json(path)
         if not isinstance(data, dict):
-            return cls(path=path)
+            return cls(path=path, damaged=True)
         entries: dict[str, dict] = {}
         for series_id, entry in data.items():
+            if not isinstance(entry, dict) or any(key not in entry for key in CACHE_KEYS):
+                continue
             try:
                 datetime.fromisoformat(entry["queried_at"])
                 float(entry["value"])
-                entry["date"], entry["title"]
-            except KeyError, TypeError, ValueError:
+            except ValueError, TypeError:
                 continue
             entries[series_id] = entry
-        return cls(path=path, entries=entries)
+        return cls(path=path, entries=entries, damaged=len(entries) != len(data))
 
     def get(self, series_id: str) -> dict | None:
         return self.entries.get(series_id)
@@ -245,14 +271,13 @@ def load_token(token_file: Path | None, environment: Mapping[str, str] | None = 
     return raw
 
 
-def resolve_series(name: str) -> tuple[str, str | None, tuple[str, ...]]:
-    """Return the SIE id, the alias if one was used, and the words the title must contain."""
+def resolve_series(name: str) -> tuple[str, str | None]:
+    """Return the SIE id and the alias, if one was used."""
     key = name.strip().upper()
     if key in ALIASES:
-        series_id, words = ALIASES[key]
-        return series_id, key, words
+        return ALIASES[key][0], key
     if SERIES_ID_PATTERN.fullmatch(name.strip()):
-        return name.strip().upper(), None, ()
+        return name.strip().upper(), None
     raise ValueError(f"not an alias or a series id: {name!r}")
 
 
@@ -318,6 +343,22 @@ def ttl_for(alias: str | None, override: timedelta | None) -> timedelta:
     return ALIAS_TTL.get(alias or "", DEFAULT_TTL)
 
 
+def check_titles(result: dict) -> None:
+    """Warn about every served value whose title lacks the word its alias requires."""
+    for item in result["series"]:
+        alias = item["alias"]
+        if alias and not any(word in item["title"].lower() for word in ALIASES[alias][1]):
+            result["warnings"].append(f"{item['id']} is titled {item['title']!r}, which does not look like {alias}")
+
+
+def save_state(result: dict, ledger: Ledger, cache: Cache) -> None:
+    for label, state in (("usage ledger", ledger), ("cache", cache)):
+        try:
+            state.save()
+        except OSError:
+            result["warnings"].append(f"the {label} could not be saved; the next run starts without this one")
+
+
 def collect(
     names: list[str],
     token: str,
@@ -339,24 +380,34 @@ def collect(
         "errors": [],
         "warnings": [],
     }
+    if ledger.damaged:
+        result["warnings"].append(
+            "the usage ledger was damaged, so past usage is unknown; this run uses a quarter of the budgets"
+        )
+    if cache.damaged:
+        result["warnings"].append("the cache was damaged and some values were dropped; they are fetched again")
 
-    plan = []
+    aliases: dict[str, str | None] = {}
     for name in names:
-        series_id, alias, words = resolve_series(name)
-        fresh = None if refresh else cache.fresh(series_id, moment, ttl_for(alias, max_age))
-        plan.append((series_id, alias, words, fresh))
-    to_fetch = [item for item in plan if item[3] is None]
+        series_id, alias = resolve_series(name)
+        aliases[series_id] = aliases.get(series_id) or alias
+    plan = [
+        (series_id, alias, None if refresh else cache.fresh(series_id, moment, ttl_for(alias, max_age)))
+        for series_id, alias in aliases.items()
+    ]
+    to_fetch = [item for item in plan if item[2] is None]
 
     reason = ledger.refusal(moment, len(to_fetch)) if to_fetch else None
     if reason:
         result["errors"].append(f"nothing was sent: {reason}")
-        for series_id, alias, _, fresh in plan:
+        for series_id, alias, fresh in plan:
             entry = fresh or cache.get(series_id)
             if entry:
                 result["series"].append(served(series_id, alias, entry, cached=True, stale=fresh is None))
+        check_titles(result)
         return result, 4
 
-    for series_id, alias, words, fresh in plan:
+    for series_id, alias, fresh in plan:
         if fresh is not None:
             result["series"].append(served(series_id, alias, fresh, cached=True, stale=False))
             continue
@@ -371,12 +422,10 @@ def collect(
             if old:
                 result["series"].append(served(series_id, alias, old, cached=True, stale=True))
             continue
-        if words and not any(word in latest["title"].lower() for word in words):
-            result["warnings"].append(f"{series_id} is titled {latest['title']!r}, which does not look like {alias}")
         cache.put(series_id, latest, moment)
         result["series"].append(served(series_id, alias, cache.entries[series_id], cached=False, stale=False))
-    ledger.save()
-    cache.save()
+    check_titles(result)
+    save_state(result, ledger, cache)
 
     if not result["errors"]:
         return result, 0

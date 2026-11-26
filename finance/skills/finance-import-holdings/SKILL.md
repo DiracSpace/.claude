@@ -67,9 +67,11 @@ Skip this step when `age_days` is within the limit in `store.md` under "Stale po
 
 Otherwise state how old the statement is, and ask in one batch what changed since its date:
 
-- each trade: ticker, buy or sell, quantity, price, date;
-- each deposit and withdrawal, with its date;
-- the cash now.
+- each trade: ticker, buy or sell, quantity, price, the currency of that price, date;
+- each deposit and withdrawal, with its date and currency;
+- the cash now, and its currency.
+
+A price the user quotes in another currency than the statement's is never mixed into the cost per unit. A GBM statement shows the foreign securities of the SIC in pesos, so a price in dollars is converted first, with an exchange rate: the `FIX` rate in `{store}/rates.json` when it exists, with its date, otherwise one the user gives. Say which rate was used, and mark the figure `user`.
 
 Apply the answers on top of the statement's positions. A buy adds to a position, or opens one that needs a symbol under Step 3. A sell reduces a position at its average cost. Mark each figure as `statement` or `user`.
 

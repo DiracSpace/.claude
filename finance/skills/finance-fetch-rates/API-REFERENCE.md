@@ -31,6 +31,9 @@ From the query-limits page. Banxico blocks the token when a limit is exceeded.
 
 ### Constraints the script applies
 
+- A damaged ledger file means past usage is unknown. The run is reported and uses a quarter of the budgets, and the rewritten ledger starts again from that run.
+- Both state files are written to a temporary file and renamed, so a crash or a full disk cannot leave a half-written file. A file that cannot be saved is a warning and does not stop the run.
+
 - It calls only the oportuna operation, so only the first row of the table applies.
 - It stays at **half** of each limit: 40 requests per minute and 20,000 per day. The margin covers a second program sharing the token.
 - A ledger file, `~/.finance/.cache/banxico-usage.json`, keeps the time of each request, so the limits hold across runs. The day is the calendar day in Mexico City, a fixed UTC-6.
@@ -53,6 +56,7 @@ Banxico recommends caching, and the values change slowly, so the script keeps th
 - When a refresh fails or is not allowed, the script serves the last cached value marked `stale`, and the error says why. A stale value is never current.
 - Each cached value keeps `queried_at`, the time Banxico was last asked, so a report can say how old it is.
 - The cache holds values only, never the token.
+- **A fixed freshness is not the publication schedule.** Freshness counts from when a value was fetched, not from when Banxico publishes. A FIX fetched in the morning can be served for hours after the day's new FIX is out, so the rate can be up to about a day behind. This is acceptable for converting a small position, and `--refresh` gets the latest. Expiring a value at the next publication time would need the schedule, and no official page gives it.
 
 ## Series
 

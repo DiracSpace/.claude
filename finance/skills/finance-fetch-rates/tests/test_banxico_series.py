@@ -570,3 +570,165 @@ def test_main_exits_two_for_a_bad_series_name(tmp_path: Path, monkeypatch) -> No
     monkeypatch.setenv("SIE_API_TOKEN", TOKEN)
 
     assert banxico_series.main(["--series", "../etc", *files(tmp_path)], Responder({})) == 2
+
+
+def test_a_wrong_title_on_a_fresh_cached_value_still_warns() -> None:
+    wrong = cached_entry(1.0, hours_ago=1, title="Reservas internacionales")
+    cache = banxico_series.Cache(entries={"SF60648": wrong})
+
+    result, code = banxico_series.collect(["TIIE28"], TOKEN, Responder({}), NOW, banxico_series.Ledger(), cache)
+
+    assert code == 0
+    assert result["series"][0]["cached"] is True
+    assert any("TIIE28" in warning and "Reservas" in warning for warning in result["warnings"])
+
+
+def test_a_wrong_title_on_a_stale_cached_value_still_warns() -> None:
+    wrong = cached_entry(1.0, hours_ago=30, title="Reservas internacionales")
+    cache = banxico_series.Cache(entries={"SF60648": wrong})
+
+    result, _ = banxico_series.collect(
+        ["TIIE28"], TOKEN, Responder({"SF60648": http_error(500)}), NOW, banxico_series.Ledger(), cache
+    )
+
+    assert result["series"][0]["stale"] is True
+    assert any("TIIE28" in warning for warning in result["warnings"])
+
+
+def test_a_wrong_title_warns_when_a_refusal_serves_the_cache() -> None:
+    wrong = cached_entry(1.0, hours_ago=30, title="Reservas internacionales")
+    cache = banxico_series.Cache(entries={"SF60648": wrong})
+    ledger = banxico_series.Ledger(blocked_until=NOW + timedelta(hours=1))
+
+    result, code = banxico_series.collect(["TIIE28"], TOKEN, Responder({}), NOW, ledger, cache)
+
+    assert code == 4
+    assert any("TIIE28" in warning for warning in result["warnings"])
+
+
+def test_a_correct_title_on_a_cached_value_does_not_warn() -> None:
+    cache = banxico_series.Cache(entries={"SF43718": cached_entry(hours_ago=1, title="Pesos por dólar FIX")})
+
+    result, _ = banxico_series.collect(["FIX"], TOKEN, Responder({}), NOW, banxico_series.Ledger(), cache)
+
+    assert result["warnings"] == []
+
+
+def test_a_missing_state_file_is_not_damaged(tmp_path: Path) -> None:
+    assert banxico_series.Ledger.load(tmp_path / "none.json", NOW).damaged is False
+    assert banxico_series.Cache.load(tmp_path / "none.json").damaged is False
+
+
+@pytest.mark.parametrize("content", ["not json", "[]", '{"requests": ["nope"]}', '{"requests": 5}'])
+def test_a_damaged_ledger_is_flagged(tmp_path: Path, content: str) -> None:
+    path = tmp_path / "usage.json"
+    path.write_text(content, encoding="utf-8")
+
+    assert banxico_series.Ledger.load(path, NOW).damaged is True
+
+
+def test_a_damaged_ledger_is_reported_and_the_budget_is_cut_to_a_quarter() -> None:
+    ledger = banxico_series.Ledger(damaged=True)
+    answers = {f"SF{number}": payload(f"SF{number}", "x") for number in range(100, 112)}
+    names = [f"SF{number}" for number in range(100, 112)]
+
+    result, code = banxico_series.collect(names, TOKEN, Responder(answers), NOW, ledger)
+
+    assert code == 4
+    assert any("ledger was damaged" in warning for warning in result["warnings"])
+    assert "budget of 10" in result["errors"][0]
+
+
+def test_a_damaged_ledger_still_allows_a_small_run() -> None:
+    ledger = banxico_series.Ledger(damaged=True)
+
+    result, code = banxico_series.collect(
+        list(banxico_series.DEFAULT_SERIES), TOKEN, Responder(all_answers()), NOW, ledger
+    )
+
+    assert code == 0
+    assert any("ledger was damaged" in warning for warning in result["warnings"])
+
+
+@pytest.mark.parametrize("content", ["not json", "[]", "5"])
+def test_a_damaged_cache_is_flagged_and_reported(tmp_path: Path, content: str) -> None:
+    path = tmp_path / "series.json"
+    path.write_text(content, encoding="utf-8")
+    cache = banxico_series.Cache.load(path)
+
+    result, code = banxico_series.collect(["FIX"], TOKEN, Responder(all_answers()), NOW, banxico_series.Ledger(), cache)
+
+    assert cache.damaged is True
+    assert code == 0
+    assert any("cache was damaged" in warning for warning in result["warnings"])
+
+
+def test_a_dropped_cache_entry_marks_the_cache_damaged(tmp_path: Path) -> None:
+    path = tmp_path / "series.json"
+    path.write_text(json.dumps({"SF43718": cached_entry(), "SF60633": {"value": "x"}}), encoding="utf-8")
+
+    assert banxico_series.Cache.load(path).damaged is True
+
+
+def test_a_series_named_by_alias_and_by_id_is_fetched_once() -> None:
+    responder = Responder(all_answers())
+    ledger = banxico_series.Ledger()
+
+    result, _ = banxico_series.collect(["FIX", "SF43718"], TOKEN, responder, NOW, ledger)
+
+    assert len(responder.requests) == 1
+    assert len(ledger.requests) == 1
+    assert [(s["id"], s["alias"]) for s in result["series"]] == [("SF43718", "FIX")]
+
+
+def test_deduplication_keeps_the_alias_even_when_the_id_comes_first() -> None:
+    result, _ = banxico_series.collect(["sf43718", "FIX"], TOKEN, Responder(all_answers()), NOW)
+
+    assert [(s["id"], s["alias"]) for s in result["series"]] == [("SF43718", "FIX")]
+
+
+def test_saving_state_leaves_no_temporary_file(tmp_path: Path) -> None:
+    path = tmp_path / "cache" / "series.json"
+
+    banxico_series.Cache(path=path, entries={"SF43718": cached_entry()}).save()
+
+    assert sorted(item.name for item in path.parent.iterdir()) == ["series.json"]
+
+
+def test_a_failed_write_keeps_the_old_file_and_removes_the_temporary_one(tmp_path: Path, monkeypatch) -> None:
+    path = tmp_path / "series.json"
+    path.write_text('{"keep": true}', encoding="utf-8")
+
+    def broken_replace(source, destination):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(banxico_series.os, "replace", broken_replace)
+
+    with pytest.raises(OSError):
+        banxico_series.write_json(path, {"new": 1})
+
+    assert json.loads(path.read_text(encoding="utf-8")) == {"keep": True}
+    assert sorted(item.name for item in tmp_path.iterdir()) == ["series.json"]
+
+
+def test_state_that_cannot_be_saved_is_a_warning_and_does_not_stop_the_run(tmp_path: Path, monkeypatch) -> None:
+    def broken_replace(source, destination):
+        raise OSError("read-only")
+
+    monkeypatch.setattr(banxico_series.os, "replace", broken_replace)
+    ledger = banxico_series.Ledger(path=tmp_path / "usage.json")
+    cache = banxico_series.Cache(path=tmp_path / "series.json")
+
+    result, code = banxico_series.collect(["FIX"], TOKEN, Responder(all_answers()), NOW, ledger, cache)
+
+    assert code == 0
+    assert result["series"][0]["value"] == 18.5123
+    assert sum("could not be saved" in warning for warning in result["warnings"]) == 2
+
+
+@pytest.mark.parametrize("entry", ["text", 5, None, {"title": "x"}, {"title": "x", "date": "d", "value": 1}])
+def test_a_cache_entry_that_is_not_complete_is_dropped(tmp_path: Path, entry) -> None:
+    path = tmp_path / "series.json"
+    path.write_text(json.dumps({"SF43718": entry}), encoding="utf-8")
+
+    assert banxico_series.Cache.load(path).entries == {}
