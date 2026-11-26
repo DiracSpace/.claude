@@ -4,9 +4,9 @@ How the user's objective changes the research and the plan. The values are defau
 
 | Objective           | Holding period    | Weighs most in [`due-diligence.md`](./due-diligence.md)    | Largest position | Exit rule                                     | Preferred assets                         |
 | ------------------- | ----------------- | ---------------------------------------------------------- | ---------------- | --------------------------------------------- | ---------------------------------------- |
-| `swing`             | days to weeks     | 6 liquidity, 5 catalysts and earnings dates, price trend   | 20%              | stop 5% to 8% below entry; target 2x the risk; review weekly | liquid large caps, large ETFs            |
-| `short-term-growth` | 3 to 12 months    | 2 revenue growth, 3 valuation against growth, 5 catalysts  | 15%              | stop 10% to 15% below entry; review monthly   | growth stocks, sector ETFs               |
-| `long-term`         | 3 years or longer | 1 to 4 fundamentals, 3 valuation, dividend sustainability  | 10% a stock; 25% a broad ETF | no price stop; review the thesis every quarter | broad ETFs, quality stocks, sound Fibras |
+| `swing`             | days to weeks     | 6 liquidity, 5 catalysts and earnings dates, 8 policy, 9 geopolitics, price trend   | 20%              | stop 5% to 8% below entry; target 2x the risk; review weekly | liquid large caps, large ETFs            |
+| `short-term-growth` | 3 to 12 months    | 2 revenue growth, 3 valuation against growth, 5 catalysts, 8 policy, 9 geopolitics  | 15%              | stop 10% to 15% below entry; review monthly   | growth stocks, sector ETFs               |
+| `long-term`         | 3 years or longer | 1 to 4 fundamentals, 3 valuation, dividend sustainability, 8 and 9 noted only  | 10% a stock; 25% a broad ETF | no price stop; review the thesis every quarter | broad ETFs, quality stocks, sound Fibras |
 
 ## Risk tolerance
 
@@ -20,6 +20,7 @@ The user's risk tolerance scales the largest position:
 
 ## Allocation rules
 
+- Halve the largest position of a candidate whose research found live event risk, as [`event-risk.md`](./event-risk.md) says, and use the lower end of the stop range.
 - Hold at least three positions, or one broad ETF. Fewer positions mean one name decides the outcome.
 - Keep the remainder as cash. Cash is a position with zero volatility.
 - Never allocate to a candidate whose verdict is `avoid`. Allocate to a `watch` candidate only when the user asks, and say so in the plan.

@@ -11,9 +11,10 @@ Where the finance skills keep the user's data. The store is `~/.finance/`, outsi
 ├─ projection.json           the projection's result
 ├─ PLAN.md                   the brief plan
 ├─ rates.json                latest official rates, with their source
+├─ events.json               public context on world events: news coverage and aircraft counts
 ├─ journal/{timestamp}.md    one immutable entry per checkpoint
 ├─ .credentials/             tokens the user makes by hand, such as banxico.token
-└─ .cache/                   what a script keeps between runs: banxico-usage.json (request ledger), banxico-series.json (latest values)
+└─ .cache/                   what a script keeps between runs: banxico-usage.json (request ledger), banxico-series.json (latest values), gdelt-news.json, adsb-military.json and aircraft-history.json (world events)
 ```
 
 There is one portfolio. A second portfolio is a second store, and no skill creates one.
@@ -29,6 +30,7 @@ There is one portfolio. A second portfolio is a second store, and no skill creat
 | `PLAN.md`               | [`finance-write-plan`](../skills/finance-write-plan/SKILL.md)                           |
 | `journal/`              | [`finance-checkpoint`](../skills/finance-checkpoint/SKILL.md)                           |
 | `rates.json`            | [`finance-fetch-rates`](../skills/finance-fetch-rates/SKILL.md)                         |
+| `events.json`           | [`finance-scan-events`](../skills/finance-scan-events/SKILL.md)                         |
 
 A token in `.credentials/` is made by the user, and no skill writes, prints or asks for it.
 

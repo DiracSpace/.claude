@@ -61,6 +61,10 @@ Average daily volume and bid-ask spread. An illiquid name, such as some small Fi
 
 Whether the candidate matches the user's time horizon, risk tolerance and portfolio. Size it small and prefer broad diversification over concentrated bets. [`objectives.md`](./objectives.md) holds the size caps.
 
+## 8 and 9. Policy and geopolitical risk
+
+Government action and world events. [`event-risk.md`](./event-risk.md) holds the method, the evidence rules and the effect on the verdict. Sections 8 and 9 are required for `swing` and `short-term-growth`. For `long-term`, record what the research finds and change nothing else, unless the issuer is sanctioned.
+
 ## Red flags
 
 Any one of these makes the verdict `avoid`:
@@ -69,13 +73,14 @@ Any one of these makes the verdict `avoid`:
 - A going-concern warning, a restatement, or an unresolved governance scandal.
 - Average daily volume or spread that the objective cannot tolerate.
 - A business or fund the research cannot explain.
+- Sanctions, a ban or a delisting risk on the issuer itself.
 
 ## Verdict
 
 | Verdict | Meaning                                                                                  |
 | ------- | ---------------------------------------------------------------------------------------- |
-| `pass`  | Sections 1 to 7 are sound, no red flag, valuation reasonable for the objective           |
-| `watch` | A sound business or fund at a poor price, or a key figure **not found**; revisit later   |
+| `pass`  | Sections 1 to 9 that apply are sound, no red flag, valuation reasonable for the objective |
+| `watch` | A sound business or fund at a poor price, a key figure **not found**, or a live dated event, as `event-risk.md` says; revisit later |
 | `avoid` | A red flag, or a fit that the objective rules out                                        |
 
 ## Model inputs

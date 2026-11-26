@@ -23,7 +23,8 @@ End state: `{store}/research/{TICKER}.md` holds a sourced report, a verdict, and
 4. **Use primary sources first.** A data provider only confirms a figure the filing or factsheet shows, or marks it **unverified**.
 5. **The verdict follows the checklist.** A red flag in `due-diligence.md` makes the verdict `avoid`, whatever else the report finds.
 6. **Write only inside `{store}/research/`.** The file name is the validated symbol in upper case, and nothing else.
-7. **Say what an earlier report is.** Replace an existing report only after naming its date and verdict.
+7. **Hold to the evidence rules for events.** Label every event claim fact, reported or alleged, as `event-risk.md` says. Never write that anyone manipulated a market or acted with a motive, never treat an opinion, the user's included, as evidence, and never write about a person's character.
+8. **Say what an earlier report is.** Replace an existing report only after naming its date and verdict.
 
 ## Execution Steps
 
@@ -31,7 +32,7 @@ End state: `{store}/research/{TICKER}.md` holds a sourced report, a verdict, and
 
 Read `{store}/profile.md`, `{store}/candidates.md` and the latest `{store}/journal/*.md` entry, when they exist. Stop when the profile is missing, and name [`finance-define-goal`](../finance-define-goal/SKILL.md) as the skill that writes it.
 
-Read `due-diligence.md`, `objectives.md` and `disclaimer.md`.
+Read `due-diligence.md`, `objectives.md`, `event-risk.md` and `disclaimer.md`.
 
 ### Step 2 — Identify the security
 
@@ -41,13 +42,15 @@ State the identity in one line before going further. Note when `<ticker>` is not
 
 ### Step 3 — Gather the evidence
 
-Work through sections 1 to 7 of `due-diligence.md` for the asset type, using its primary sources. Spend the most effort on the sections `objectives.md` weighs for the profile's objective.
+Work through sections 1 to 7 of `due-diligence.md` for the asset type, using its primary sources. For the objectives `objectives.md` says weigh them, add sections 8 and 9, by the method in `event-risk.md`: search the last 30 days of primary sources, then established outlets, for the candidate, its sector and the countries it depends on.
+
+For sections 8 and 9, read `{store}/events.json` when it exists and is less than a day old. Otherwise invoke [`finance-scan-events`](../finance-scan-events/SKILL.md), passing the topics and regions the candidate depends on. Its output is context, never a signal on its own. Spend the most effort on the sections `objectives.md` weighs for the profile's objective.
 
 Collect, for each figure, its value, source URL and as-of date. Gather the model inputs the checklist ends with: price, annualized volatility, and the annual return assumption with its basis.
 
 ### Step 4 — Judge
 
-Mark each of the seven sections `ok`, `caution` or `red`, with one line of reason. Apply the red flags and the verdict table in `due-diligence.md`. Check the fit against the profile: objective, horizon, risk tolerance, markets and the largest tolerable loss.
+Mark each section that applies, one to nine, `ok`, `caution` or `red`, with one line of reason. Apply the red flags and the verdict table in `due-diligence.md`, and the effect of event risk on the verdict from `event-risk.md`. Check the fit against the profile: objective, horizon, risk tolerance, markets and the largest tolerable loss.
 
 ### Step 5 — Write the report
 
@@ -56,7 +59,7 @@ Fill [`RESEARCH.md`](./RESEARCH.md):
 - **`{ticker}`, `{name}`, `{assetType}`, `{verdict}`**: from Steps 2 and 4.
 - **`{asOf}`**: the UTC date of the run.
 - **`{price}`, `{currency}`, `{volatility}`, `{annualReturn}`**: the model inputs, each with its basis in the guidance comment's place.
-- Replace every guidance comment with content. Keep the report within 60 lines.
+- Replace every guidance comment with content. Keep the report within 80 lines.
 
 Write `{store}/research/{TICKER}.md`.
 

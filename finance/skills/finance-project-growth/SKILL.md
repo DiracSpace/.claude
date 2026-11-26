@@ -37,7 +37,7 @@ Include the candidates with verdict `pass`. Stop and say so when none has it, an
 
 Set each weight from the profile's capital and `objectives.md`:
 
-- no weight above the largest position for the objective, scaled by the risk tolerance;
+- no weight above the largest position for the objective, scaled by the risk tolerance, and halved for a candidate whose report found live event risk;
 - at least three positions, or one broad ETF;
 - weights sum to at most 1, and the remainder is cash.
 

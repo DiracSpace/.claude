@@ -15,8 +15,14 @@
 | 5 Industry and risks    |        |                                |
 | 6 Liquidity             |        |                                |
 | 7 Fit                   |        |                                |
+| 8 Policy and political  |        |                                |
+| 9 Geopolitical          |        |                                |
 
-<!-- Fill each row: result is ok, caution or red; evidence is one line with its source URL and date. Mark a missing figure "not found" and an unconfirmed one "unverified". -->
+<!-- Fill each row: result is ok, caution or red; evidence is one line with its source URL and date. Mark a missing figure "not found" and an unconfirmed one "unverified". For rows 8 and 9 write the kind of each source, as `event-risk.md` defines: fact, reported, alleged. -->
+
+## Event watch
+
+<!-- One line per live event that touches the candidate: date, kind (fact, reported or alleged), source URL, and why it touches the candidate. Add what was searched and not found. State the effect on the verdict from event-risk.md. Write "None found in the last 30 days." when there is none. Drop this section for a long-term objective with nothing found. -->
 
 ## Red flags
 
