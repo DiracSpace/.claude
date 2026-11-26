@@ -48,7 +48,7 @@ The script prints JSON with `series`, `errors` and `warnings`. Take its values a
 
 ### Step 3 — Report
 
-Report one table: series, value, date. Give the source line with Banco de México and the `source_url`. Report every entry in `warnings`: a title that does not match its alias means the series id is suspect, so name it and do not rely on that value.
+Report one table: series, value, date. Say what each date means, as `API-REFERENCE.md` explains under "What the date means": a `TIIE28` date after today is the next business day's rate, and a `CETES28` date is the weekly auction. Give the source line with Banco de México and the `source_url`. Report every entry in `warnings`: a title that does not match its alias means the series id is suspect, so name it and do not rely on that value.
 
 State where the file was written. Say that `rates.json` replaces the earlier snapshot.
 

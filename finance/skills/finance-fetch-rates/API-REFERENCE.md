@@ -48,7 +48,19 @@ Ids from the official lists on the documentation and token pages. The script che
 | `CETES28` | `SF60633` | CETES at 28 days                 |
 | `TIIE28`  | `SF60648` | TIIE at 28 days                  |
 
-The documentation's own request example uses `SF43783` and labels it "TIIE a 28 días", which differs from the list's `SF60648`. The alias uses the list. Check an id with the metadata operation, shown in the Swagger, before relying on it.
+The documentation's own request example uses `SF43783` and labels it "TIIE a 28 días", which differs from the list's `SF60648`. The alias uses the list.
+
+**Checked live on 2026-11-26** with a real token: `SF43718`, `SF60633` and `SF60648` answered with titles that match their aliases, and `SF43783` returned the same value and date as `SF60648` (6.6353, dated 2026-11-27). The two ids are the same TIIE 28 series. Check any other id with the metadata operation, shown in the Swagger, before relying on it.
+
+### What the date means
+
+The `date` of a value is the series' own date, not the day it was fetched:
+
+| Alias     | The date is                                                              |
+| --------- | ------------------------------------------------------------------------ |
+| `FIX`     | the determination date of the rate, usually the day it was fetched       |
+| `CETES28` | the date of the weekly auction, so up to a week old                      |
+| `TIIE28`  | the determination date, which can be the next business day: it is published ahead |
 
 ## Request and response
 

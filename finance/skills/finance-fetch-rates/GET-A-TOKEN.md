@@ -21,7 +21,7 @@ Save the token alone in a file, with no quotes and no other text:
 ~/.finance/.credentials/banxico.token
 ```
 
-Or set it as the `BANXICO_TOKEN` environment variable. The environment variable wins when both exist.
+Or set it as the `SIE_API_TOKEN` environment variable. The environment variable wins when both exist.
 
 - Never paste the token into the chat. The skill never asks for it and never prints it.
 - Never copy it into this repository. `~/.finance/` lives outside every repository.

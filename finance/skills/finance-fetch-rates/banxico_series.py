@@ -6,7 +6,7 @@
 
 Each series is one request to `/series/{id}/datos/oportuno`, which returns its latest
 value. The API needs a token, sent in the `Bmx-Token` header. The token comes from the
-`BANXICO_TOKEN` environment variable, or from the file given by `--token-file`. It is
+`SIE_API_TOKEN` environment variable, or from the file given by `--token-file`. It is
 never printed.
 
 Series are named by alias or by SIE id:
@@ -60,7 +60,7 @@ from typing import Any
 BASE_URL = "https://www.banxico.org.mx/SieAPIRest/service/v1"
 SOURCE = "Banco de México, Sistema de Información Económica (SIE)"
 SOURCE_URL = "https://www.banxico.org.mx/SieAPIRest/service/v1/"
-TOKEN_ENV = "BANXICO_TOKEN"
+TOKEN_ENV = "SIE_API_TOKEN"
 TIMEOUT_SECONDS = 20
 
 # Official limits for "oportuna" queries, from the limiteConsultas page.
@@ -212,7 +212,8 @@ def fetch_latest(series_id: str, token: str, opener: Opener = urllib.request.url
         date = datetime.strptime(latest["fecha"], "%d/%m/%Y").date().isoformat()
     except KeyError, IndexError, TypeError, ValueError:
         raise ServiceError("the series has no usable latest value") from None
-    return {"id": series_id, "title": str(series.get("titulo", "")), "date": date, "value": value}
+    title = " ".join(str(series.get("titulo", "")).split())
+    return {"id": series_id, "title": title, "date": date, "value": value}
 
 
 def collect(

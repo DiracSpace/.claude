@@ -143,6 +143,15 @@ def test_unavailable_value_is_an_error_not_a_zero(value: str) -> None:
     assert "no usable latest value" in result["errors"][0]
 
 
+def test_title_whitespace_is_collapsed() -> None:
+    padded = "Tipo de cambio          Pesos por dólar   FIX \n"
+    answers = {"SF43718": payload("SF43718", padded)}
+
+    result, _ = banxico_series.collect(["FIX"], TOKEN, Responder(answers), NOW)
+
+    assert result["series"][0]["title"] == "Tipo de cambio Pesos por dólar FIX"
+
+
 def test_value_with_thousands_separator_is_read() -> None:
     answers = {"SF43718": payload("SF43718", "FIX", value="1,234.50")}
 
@@ -161,14 +170,14 @@ def test_token_comes_from_the_environment_before_the_file(tmp_path: Path) -> Non
     file = tmp_path / "token"
     file.write_text("b" * 64, encoding="utf-8")
 
-    assert banxico_series.load_token(file, {"BANXICO_TOKEN": TOKEN}) == TOKEN
+    assert banxico_series.load_token(file, {"SIE_API_TOKEN": TOKEN}) == TOKEN
     assert banxico_series.load_token(file, {}) == "b" * 64
 
 
 @pytest.mark.parametrize("raw", ["", "short", "x" * 63, "x" * 65, "x" * 63 + "!"])
 def test_a_missing_or_malformed_token_is_refused(tmp_path: Path, raw: str) -> None:
     with pytest.raises(banxico_series.TokenError) as error:
-        banxico_series.load_token(tmp_path / "none", {"BANXICO_TOKEN": raw})
+        banxico_series.load_token(tmp_path / "none", {"SIE_API_TOKEN": raw})
 
     assert raw not in str(error.value) or raw == ""
 
@@ -282,7 +291,7 @@ def test_a_damaged_ledger_starts_empty_instead_of_crashing(tmp_path: Path, conte
 
 
 def test_main_prints_json_writes_the_output_and_returns_zero(tmp_path: Path, monkeypatch, capsys) -> None:
-    monkeypatch.setenv("BANXICO_TOKEN", TOKEN)
+    monkeypatch.setenv("SIE_API_TOKEN", TOKEN)
     target = tmp_path / "out" / "rates.json"
     usage = tmp_path / "usage.json"
 
@@ -299,7 +308,7 @@ def test_main_prints_json_writes_the_output_and_returns_zero(tmp_path: Path, mon
 
 
 def test_main_writes_nothing_when_every_series_failed(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("BANXICO_TOKEN", TOKEN)
+    monkeypatch.setenv("SIE_API_TOKEN", TOKEN)
     target = tmp_path / "rates.json"
 
     code = banxico_series.main(
@@ -312,7 +321,7 @@ def test_main_writes_nothing_when_every_series_failed(tmp_path: Path, monkeypatc
 
 
 def test_main_exits_two_without_a_token(tmp_path: Path, monkeypatch, capsys) -> None:
-    monkeypatch.delenv("BANXICO_TOKEN", raising=False)
+    monkeypatch.delenv("SIE_API_TOKEN", raising=False)
 
     code = banxico_series.main(
         ["--token-file", str(tmp_path / "none"), "--usage-file", str(tmp_path / "usage.json")], Responder({})
@@ -323,6 +332,6 @@ def test_main_exits_two_without_a_token(tmp_path: Path, monkeypatch, capsys) -> 
 
 
 def test_main_exits_two_for_a_bad_series_name(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("BANXICO_TOKEN", TOKEN)
+    monkeypatch.setenv("SIE_API_TOKEN", TOKEN)
 
     assert banxico_series.main(["--series", "../etc", "--usage-file", str(tmp_path / "usage.json")], Responder({})) == 2
