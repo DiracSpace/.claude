@@ -42,7 +42,7 @@ Check each of these, with sources:
 - **Exposure of the candidate:** revenue and supply chain by country, a dependence on one region, a commodity, a shipping route or a chokepoint (a strait, a canal), and the sector's sensitivity: energy, defense, gold and metals, semiconductors, shipping, airlines.
 - **Resource weight of the countries involved:** what they produce and export, and so what a disruption would move. State it as an exposure, with a source for each figure.
 - **Scheduled events** inside the holding period: elections, summits, sanction reviews, central-bank meetings, ceasefire or tariff deadlines.
-- **Public indicators**, from [`finance-scan-events`](../skills/finance-scan-events/SKILL.md): reporting volume and sources on a topic, and the aircraft that broadcast their position near a region. They are context and never a signal on their own. Public aircraft data misses many military flights, and absence of aircraft is not evidence of calm.
+- **Public indicators**, from [`finance-scan-events`](../skills/finance-scan-events/SKILL.md): reporting volume and sources on a topic, and the aircraft that broadcast their position inside a region or heading toward it. They are context and never a signal on their own. Public aircraft data misses many military flights, and absence of aircraft is not evidence of calm.
 
 ## How event risk changes the verdict
 

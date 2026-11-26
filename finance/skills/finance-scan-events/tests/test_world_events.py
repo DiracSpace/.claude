@@ -38,8 +38,25 @@ def aircraft_list(*items: dict) -> bytes:
     return json.dumps({"ac": list(items), "total": len(items)}).encode()
 
 
-def plane(kind: str, latitude: float | None, longitude: float | None, callsign: str = "SECRET1") -> dict:
-    return {"t": kind, "lat": latitude, "lon": longitude, "flight": callsign, "hex": "abc123"}
+def plane(
+    kind: str,
+    latitude: float | None,
+    longitude: float | None,
+    callsign: str = "SECRET1",
+    track: float | None = None,
+    speed: float | None = None,
+    altitude: object = 30000,
+) -> dict:
+    return {
+        "t": kind,
+        "lat": latitude,
+        "lon": longitude,
+        "flight": callsign,
+        "hex": "abc123",
+        "track": track,
+        "gs": speed,
+        "alt_baro": altitude,
+    }
 
 
 def http_error(code: int) -> urllib.error.HTTPError:
@@ -49,14 +66,20 @@ def http_error(code: int) -> urllib.error.HTTPError:
 class Router:
     """Stands in for urlopen. Each service has a queue of answers: bytes, FakeResponse or an exception."""
 
-    def __init__(self, gdelt=(), adsb=()) -> None:
+    def __init__(self, gdelt=(), adsb=(), opensky=()) -> None:
         self.gdelt = list(gdelt)
         self.adsb = list(adsb)
+        self.opensky = list(opensky)
         self.requests: list = []
 
     def __call__(self, request, timeout):
         self.requests.append(request)
-        queue = self.gdelt if "gdeltproject" in request.full_url else self.adsb
+        if "gdeltproject" in request.full_url:
+            queue = self.gdelt
+        elif "opensky" in request.full_url:
+            queue = self.opensky
+        else:
+            queue = self.adsb
         answer = queue.pop(0)
         if isinstance(answer, Exception):
             raise answer
@@ -249,9 +272,8 @@ def test_an_error_is_not_cached(tmp_path: Path) -> None:
 
 
 def air(router, tmp_path: Path, regions=("persian-gulf",), now=NOW, refresh=False) -> dict:
-    return world_events.collect_aircraft(
-        list(regions), tmp_path / "adsb.json", tmp_path / "history.json", now, router, refresh
-    )
+    boxes = {name: world_events.REGIONS[name] for name in regions}
+    return world_events.collect_aircraft(boxes, tmp_path / "adsb.json", tmp_path / "history.json", now, router, refresh)
 
 
 def snapshot(at: datetime, **regions: int) -> dict:
@@ -348,7 +370,7 @@ def test_a_fresh_list_is_added_to_the_history_for_every_region(tmp_path: Path) -
 
     assert len(history) == 1
     assert set(history[0]["regions"]) == set(world_events.REGIONS)
-    assert history[0]["regions"]["persian-gulf"] == 1
+    assert history[0]["regions"]["persian-gulf"] == {"count": 1, "approaching": 0}
 
 
 def test_a_cached_list_does_not_add_a_history_entry(tmp_path: Path) -> None:

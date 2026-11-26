@@ -32,11 +32,23 @@ The public sources the script uses, their limits, and what was tested live on 20
 - **Tested live:** 61 to 67 military aircraft were visible worldwide, and none were inside the Persian Gulf, Venezuela, Caribbean or Greenland boxes at the time. A 250 nautical mile query around the Persian Gulf found 29 aircraft, none flagged military.
 - **What it cannot show:** it lists only aircraft that broadcast their position and are received by volunteer stations. The pages do not say which military flights are absent, but a military aircraft can switch its transponder off. Treat the count as a lower bound of an unknown size.
 
+## OpenSky Network (optional, `--opensky`)
+
+| What                      | URL                                                                       |
+| ------------------------- | ------------------------------------------------------------------------- |
+| REST API documentation    | <https://openskynetwork.github.io/opensky-api/rest.html>                  |
+| Network                   | <https://opensky-network.org/>                                            |
+
+- **Endpoint:** `GET https://opensky-network.org/api/states/all?lamin=&lomin=&lamax=&lomax=`, the aircraft in a bounding box. Anonymous use works and returns the latest state vectors at 10-second resolution.
+- **Credits:** an anonymous user has 400 a day. A request costs by box area in square degrees: up to 25 is 1 credit, up to 100 is 2, up to 400 is 3, and more is 4. The header `X-Rate-Limit-Remaining` reports what is left, and a refused request carries `X-Rate-Limit-Retry-After-Seconds`. The script stays at half the allowance, keeps 100 in reserve, and asks for at most 4 regions a run.
+- **Tested live:** one 4-square-degree box over the Strait of Hormuz answered with 3 aircraft and reported 399 credits left, so the headers work as documented.
+- **What it cannot show:** OpenSky has no military flag, and its country field is the country of registration. The script identifies only aircraft in the US military address block (`AE0000` to `AFFFFF`), so every other country's military aircraft is missed and the count is a floor. State vectors carry no destination, so a heading is all that tells where an aircraft is going.
+- **Not confirmed:** the page states no commercial-use terms or citation requirement.
+
 ## Not used
 
 | Source                         | Why not                                                                                       |
 | ------------------------------ | --------------------------------------------------------------------------------------------- |
-| OpenSky Network                | Free but has no military filter, a bounding-box query only, and 400 credits a day anonymously |
 | Scraping a news site or search | Many disallow it: Brave Search's `robots.txt` disallows `/search`. News comes from GDELT instead |
 | ACLED and similar event data   | Need registration. Add one if conflict-event data is wanted                                  |
 
