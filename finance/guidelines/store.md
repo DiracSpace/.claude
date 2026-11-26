@@ -10,7 +10,10 @@ Where the finance skills keep the user's data. The store is `~/.finance/`, outsi
 ├─ projection-input.json     what the projection ran on
 ├─ projection.json           the projection's result
 ├─ PLAN.md                   the brief plan
-└─ journal/{timestamp}.md    one immutable entry per checkpoint
+├─ rates.json                latest official rates, with their source
+├─ journal/{timestamp}.md    one immutable entry per checkpoint
+├─ .credentials/             tokens the user makes by hand, such as banxico.token
+└─ .cache/                   bookkeeping a script keeps, such as banxico-usage.json
 ```
 
 There is one portfolio. A second portfolio is a second store, and no skill creates one.
@@ -25,6 +28,9 @@ There is one portfolio. A second portfolio is a second store, and no skill creat
 | `projection*.json`      | [`finance-project-growth`](../skills/finance-project-growth/SKILL.md)                   |
 | `PLAN.md`               | [`finance-write-plan`](../skills/finance-write-plan/SKILL.md)                           |
 | `journal/`              | [`finance-checkpoint`](../skills/finance-checkpoint/SKILL.md)                           |
+| `rates.json`            | [`finance-fetch-rates`](../skills/finance-fetch-rates/SKILL.md)                         |
+
+A token in `.credentials/` is made by the user, and no skill writes, prints or asks for it.
 
 A skill writes only its own file. A skill that finds a file it needs missing names the skill that writes it and stops.
 

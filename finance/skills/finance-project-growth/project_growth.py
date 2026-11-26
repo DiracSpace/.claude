@@ -1,3 +1,7 @@
+# /// script
+# requires-python = ">=3.14"
+# dependencies = []
+# ///
 """Simulate the outcome range of a portfolio over a short window.
 
 A model, not a forecast. Each position follows geometric Brownian motion with the

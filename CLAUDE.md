@@ -10,7 +10,7 @@ Use [uv](https://docs.astral.sh/uv/) for everything Python. Never call `pip`, `p
 - Lint, format and type-check: `uv run ruff check --fix`, `uv run ruff format`, `uv run ty check`
 - Test: `uv run pytest`
 
-A script that must run outside this project declares its own dependencies inline (PEP 723) and runs with `uv run --script`.
+A script that must run outside this project declares its own dependencies inline (PEP 723) and runs with `uv run --script`. Its `requires-python` is `>=3.14`, the same as ruff's `target-version`: `ruff format` rewrites `except (A, B):` to the form that only Python 3.14 accepts, so a lower floor ships a syntax error.
 
 ## Plugin versions
 

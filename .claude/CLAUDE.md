@@ -17,7 +17,7 @@ finance/                       the finance plugin: skills/, guidelines/ shared b
 
 ## The finance plugin
 
-`finance/` is written here, not synced. Its skills run as a loop (`finance-define-goal`, `finance-pick-candidates`, `finance-research-candidate`, `finance-project-growth`, `finance-write-plan`, `finance-checkpoint`, plus `finance-import-holdings`, which feeds the checkpoint) over the store `~/.finance/`. A rule shared by skills lives in `finance/guidelines/`, never in a skill. The store holds personal figures, and broker statements hold account numbers: never copy either into this repository.
+`finance/` is written here, not synced. Its skills run as a loop (`finance-define-goal`, `finance-pick-candidates`, `finance-research-candidate`, `finance-project-growth`, `finance-write-plan`, `finance-checkpoint`, plus `finance-import-holdings`, which feeds the checkpoint, and `finance-fetch-rates`, which writes the official rates the plan uses) over the store `~/.finance/`. A rule shared by skills lives in `finance/guidelines/`, never in a skill. The store holds personal figures, and broker statements hold account numbers: never copy either into this repository.
 
 ## Python scripts
 

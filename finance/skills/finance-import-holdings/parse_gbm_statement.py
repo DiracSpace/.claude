@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.11"
+# requires-python = ">=3.14"
 # dependencies = ["pypdf>=5"]
 # ///
 """Read a GBM Casa de Bolsa monthly account statement (PDF) and print its positions as JSON.

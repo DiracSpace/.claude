@@ -32,7 +32,7 @@ For each position in the projection:
 
 - **Amount:** the position's amount from the projection, in the profile's currency.
 - **Units:** the amount divided by the report's price, rounded down. Name the price's as-of date, and tell the user to check the live price before buying.
-- **Currency:** when the report's price currency differs from the profile's, convert the amount first with an exchange rate the user gives or a sourced one. Name the rate and its date, and write that the model excludes exchange-rate movement. With no rate, write the units as **not found**.
+- **Currency:** when the report's price currency differs from the profile's, convert the amount first with an exchange rate: the `FIX` rate in `{store}/rates.json` for dollars and pesos, otherwise one the user gives or a sourced one. When the plan shows a rate from `rates.json`, name Banco de México as its source and the rate's date from the file. Name the rate and its date, and write that the model excludes exchange-rate movement. With no rate, write the units as **not found**.
 - **Tranches:** one purchase or two to three, as `objectives.md` says for the objective.
 - **Exit level:** the stop or review rule `objectives.md` gives for the objective, as a price from the report's price.
 - **Review date:** the cadence in `objectives.md`, counted from today.
