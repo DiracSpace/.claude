@@ -1,7 +1,8 @@
 ---
 name: finance-import-holdings
-description: Reads a broker or bank statement export (GBM, Cetes Directo or similar; CSV, text or PDF), maps each position to ticker, quantity, cost per unit and currency, drops account and personal identifiers, and records the confirmed positions as a finance journal entry through finance-checkpoint.
+description: Reads a GBM monthly statement PDF with a script, or another broker export by hand, maps each position to symbol, quantity, cost per unit and currency, drops account and personal identifiers, and records the confirmed positions as a finance journal entry through finance-checkpoint.
 argument-hint: "<file>"
+allowed-tools: Read Grep Glob Bash(uv run --script *parse_gbm_statement.py:*)
 ---
 
 This skill turns the user's real statement into the holdings of record. It is the preferred way to get positions into the store: a statement shows what the user holds, where typing it by hand invites errors.
@@ -12,7 +13,7 @@ End state: the confirmed positions are the Positions table of a new journal entr
 
 ## Parameters
 
-- **`<file>`** — the path to the statement export. Refuse a path that does not exist. Refuse a spreadsheet format the session cannot read, and ask the user to export a CSV or PDF.
+- **`<file>`** — the path to the statement export. For GBM it is the statement PDF. Refuse a path that does not exist. Refuse a CFDI `.xml`: it is the invoice for commissions and holds no positions. Refuse a spreadsheet format the session cannot read, and ask the user to export a CSV or PDF.
 
 ## Ground rules
 
@@ -31,7 +32,19 @@ Read `{store}/profile.md` and the latest `{store}/journal/*.md` entry, when they
 
 ### Step 2 — Read the statement
 
-Read `<file>`. For a PDF, read it in page ranges. Find:
+**A GBM statement PDF** is read by [`parse_gbm_statement.py`](./parse_gbm_statement.py), so the same file always gives the same result. Run it from the session's working directory:
+
+```bash
+uv run --script "{path-to-skill}/parse_gbm_statement.py" "<file>"
+```
+
+It prints JSON with the statement date, currency, positions, cash and portfolio value, and never prints an identifier. Take the positions as given.
+
+- **Exit 0, `reconciles` true:** continue to Step 3.
+- **Exit 0, `reconciles` false, or `warnings` present:** report each warning. A section the script does not parse, such as debt or a fund, is missing from the positions; ask the user for it, and never estimate it.
+- **Exit 2:** relay the message. The file is not a readable GBM statement; read it by hand as below, or ask for the PDF.
+
+**Any other file** is read by hand. Read `<file>`, in page ranges for a PDF. Find:
 
 - the institution and the statement date;
 - each position: symbol or name, quantity, cost per unit or total cost, market value, currency;
@@ -44,6 +57,8 @@ Skip lines that are not positions: fees, taxes, totals, movements. Say what the 
 Give each position the symbol the research uses: a plain symbol of 1 to 12 letters, digits, `.`, `^` or `-`, as [`finance-research-candidate`](../finance-research-candidate/SKILL.md) accepts it. Ask the user about a name whose symbol is not certain. Never guess a symbol.
 
 When the file gives a total cost, divide by the quantity to get the cost per unit and say so. Keep each position's own currency.
+
+A security that trades abroad can show its price in the statement's currency. A GBM statement prices foreign securities of the SIC in pesos, while the research reports their price in the currency of their home market. Say so in the table, so the plan converts with an exchange rate as [`finance-write-plan`](../finance-write-plan/SKILL.md) requires.
 
 ### Step 4 — Confirm
 
