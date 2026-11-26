@@ -42,6 +42,12 @@ A skill writes only its own file. A skill that finds a file it needs missing nam
 - **Holdings of record.** The Positions table in the latest entry is the user's holdings. Before the first entry, the holdings in `profile.md` are.
 - **Statements stay outside.** [`finance-import-holdings`](../skills/finance-import-holdings/SKILL.md) reads a broker statement and passes positions to the checkpoint. The store holds the positions and never the file, nor any account number, name or address from it.
 
+## Stale positions
+
+A set of positions is **stale** when it is more than 2 days old. A broker statement is stale on the day it can be downloaded, because a statement is issued after its closing date, and so is a journal entry nobody has updated.
+
+A skill that takes positions from a stale source never presents them as current. It says how old they are, and asks what changed since: each trade (ticker, buy or sell, quantity, price, date), each deposit or withdrawal, and the cash now. It applies the changes on top, and marks each figure as coming from the source or from the user. When the user reports no change, the skill records that, with the source's date.
+
 ## Every skill starts the same way
 
 Read `profile.md` and the latest journal entry, when they exist. They are the context of the run, and a skill never asks the user again for a figure they hold.

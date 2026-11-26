@@ -1,5 +1,6 @@
 import json
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -196,6 +197,25 @@ def test_main_exits_two_for_a_pdf_that_is_not_a_statement(tmp_path: Path, capsys
 
     assert code == 2
     assert "not a GBM monthly statement" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("statement_date", "today", "expected"),
+    [
+        ("2026-09-30", "2026-09-30", 0),
+        ("2026-09-30", "2026-10-02", 2),
+        ("2026-09-30", "2026-11-26", 57),
+    ],
+)
+def test_age_in_days_counts_from_the_statement_date(statement_date: str, today: str, expected: int) -> None:
+    assert parse_gbm_statement.age_in_days(statement_date, date.fromisoformat(today)) == expected
+
+
+def test_main_reports_the_age_of_the_statement(capsys) -> None:
+    code = parse_gbm_statement.main([str(SAMPLE_PDF)], today=date(2026, 9, 3))
+
+    assert code == 0
+    assert json.loads(capsys.readouterr().out)["age_days"] == 3
 
 
 def test_committed_sample_pdf_matches_its_generator() -> None:

@@ -22,8 +22,12 @@ Output JSON:
       "cash": 6.25,
       "portfolio_value": 1417.45,
       "reconciles": true,
-      "warnings": []
+      "warnings": [],
+      "age_days": 57
     }
+
+`age_days` is the number of days from the statement date to today, in UTC. The script only
+reports it; the finance guidelines say how old is too old.
 
 `symbol` is the issuer name without its series; `*` is the series of a foreign security
 listed on Mexico's SIC. Prices and costs are in the statement's currency, so a security
@@ -42,6 +46,7 @@ import argparse
 import json
 import re
 import sys
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 MONTHS = {
@@ -189,7 +194,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def main(argv: list[str] | None = None) -> int:
+def age_in_days(statement_date: str, today: date) -> int:
+    return (today - date.fromisoformat(statement_date)).days
+
+
+def main(argv: list[str] | None = None, today: date | None = None) -> int:
     path = parse_args(argv).statement
     if path.suffix.lower() != ".pdf":
         print(
@@ -202,6 +211,7 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, StatementError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
+    result["age_days"] = age_in_days(result["statement_date"], today or datetime.now(UTC).date())
     print(json.dumps(result, indent=2))
     return 0
 

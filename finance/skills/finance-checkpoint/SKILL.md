@@ -30,7 +30,7 @@ Read `{store}/profile.md`, `{store}/PLAN.md` and the latest `{store}/journal/*.m
 
 ### Step 2 — Collect what changed
 
-[`finance-import-holdings`](../finance-import-holdings/SKILL.md) can invoke this skill with a position snapshot. A snapshot replaces the trades: skip the trades bullet below, use the snapshot as the positions in Step 3, and record its note as a decision.
+[`finance-import-holdings`](../finance-import-holdings/SKILL.md) can invoke this skill with a position snapshot. A snapshot is the positions on its date. Trades the caller passes with it happened after that date: apply them on top in Step 3, and ask only for what the caller did not pass. Record the snapshot's note as a decision.
 
 Ask for everything since the last entry, in one batch:
 
@@ -43,7 +43,7 @@ Add `[note]` when given. Look up a price on the web only with the user's permiss
 
 ### Step 3 — Compute the positions
 
-Apply the trades to the holdings of record, or take the snapshot as given. For each position work out quantity, average cost, last price, value and share of the portfolio. Cash is a row.
+Apply the trades to the holdings of record, or, when a snapshot was passed, to the snapshot's positions. For each position work out quantity, average cost, last price, value and share of the portfolio. Cash is a row.
 
 ### Step 4 — Compare with the plan
 
