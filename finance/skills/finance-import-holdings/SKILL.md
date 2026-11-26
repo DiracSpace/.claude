@@ -13,7 +13,7 @@ End state: the confirmed positions are the Positions table of a new journal entr
 
 ## Parameters
 
-- **`<file>`** — the path to the statement export. For GBM it is the statement PDF. Refuse a path that does not exist. Refuse a CFDI `.xml`: it is the invoice for commissions and holds no positions. Refuse a spreadsheet format the session cannot read, and ask the user to export a CSV or PDF.
+- **`<file>`** — the path to the statement export. For GBM it is the statement PDF. Refuse a path that does not exist. Refuse a CFDI `.xml`: it is the invoice for commissions and holds no positions. Refuse a spreadsheet format the session cannot read, and ask the user to export a CSV or PDF. When the user has no file or does not know how to get one, give them [`GET-A-STATEMENT.md`](./GET-A-STATEMENT.md) and stop.
 
 ## Ground rules
 
