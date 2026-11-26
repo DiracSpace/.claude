@@ -3,8 +3,9 @@
 Dry-run by default: reports what would change and writes nothing. `--apply` writes.
 
 Every copied text file passes through the rules in `build_scrub_rules`, in order. After
-scrubbing, any remaining brand token is reported as RESIDUE and the run exits 1, so a
-new token in the source cannot slip into the destination unnoticed. Add a rule to clear it.
+scrubbing, any remaining brand token is reported as RESIDUE and the run exits 1 without
+writing, even with `--apply`, so a new token in the source cannot reach the destination.
+Add a rule to clear it.
 
 Output, one line per item:
 
@@ -24,25 +25,23 @@ import argparse
 import json
 import re
 import sys
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 NAMESPACE = "DiracSpace"
-NAMESPACE_SLUG = "diracspace"
+NAMESPACE_SLUG = NAMESPACE.lower()
 
 IGNORED_DIRS = {"__pycache__", ".pytest_cache", ".ruff_cache", ".venv"}
 IGNORED_SUFFIXES = {".pyc"}
 
-Replacement = str | Callable[[re.Match[str]], str]
-Rule = tuple[re.Pattern[str], Replacement]
+Rule = tuple[re.Pattern[str], str]
 
 RESIDUE_PATTERN = re.compile(r"edgraph|edwire|(?<![A-Za-z])eg[-_.]", re.IGNORECASE)
 
 
 def build_scrub_rules(plugin: str) -> list[Rule]:
     """Ordered rewrite rules. A specific token precedes the general one it would otherwise match."""
-    rules: list[tuple[str, Replacement]] = [
+    rules: list[tuple[str, str]] = [
         (r"\{name\.replace\('EG\.', 'EdGraph\.'\)\}", "{name}"),
         (r"/edgraph:", f"/{plugin}:"),
         (r"EdGraphAnalysisLevel", "CodeAnalysisLevel"),
@@ -68,6 +67,8 @@ class Report:
     removed: list[str] = field(default_factory=list)
     unchanged: int = 0
     residue: list[str] = field(default_factory=list)
+    writes: dict[Path, bytes] = field(default_factory=dict)
+    deletes: list[Path] = field(default_factory=list)
 
 
 def scrub(text: str, rules: list[Rule]) -> str:
@@ -101,11 +102,21 @@ def plugin_name(plugin_root: Path) -> str:
     return json.loads(manifest.read_text(encoding="utf-8"))["name"]
 
 
-def sync_file(source: Path, target: Path, shown: str, rules: list[Rule], apply: bool, report: Report) -> None:
-    scrubbed = scrub(source.read_bytes().decode("utf-8"), rules)
-    report.residue.extend(f"{shown}:{number} {token}" for number, token in find_residue(scrubbed))
+def is_plain_name(name: str) -> bool:
+    return name not in {"", ".", ".."} and Path(name).name == name
 
-    content = scrubbed.encode("utf-8")
+
+def plan_file(source: Path, target: Path, shown: str, rules: list[Rule], report: Report) -> None:
+    raw = source.read_bytes()
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        content = raw
+    else:
+        scrubbed = scrub(text, rules)
+        report.residue.extend(f"{shown}:{number} {token}" for number, token in find_residue(scrubbed))
+        content = scrubbed.encode("utf-8")
+
     if not target.exists():
         report.added.append(shown)
     elif target.read_bytes() != content:
@@ -113,22 +124,19 @@ def sync_file(source: Path, target: Path, shown: str, rules: list[Rule], apply: 
     else:
         report.unchanged += 1
         return
-    if apply:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(content)
+    report.writes[target] = content
 
 
-def sync_directory(source: Path, dest: Path, label: str, rules: list[Rule], apply: bool, report: Report) -> None:
+def plan_directory(source: Path, dest: Path, label: str, rules: list[Rule], report: Report) -> None:
     source_files = list_files(source)
     for relative in source_files:
-        sync_file(source / relative, dest / relative, f"{label}/{relative.as_posix()}", rules, apply, report)
+        plan_file(source / relative, dest / relative, f"{label}/{relative.as_posix()}", rules, report)
 
+    kept = set(source_files)
     for relative in list_files(dest):
-        if relative in source_files:
-            continue
-        report.removed.append(f"{label}/{relative.as_posix()}")
-        if apply:
-            (dest / relative).unlink()
+        if relative not in kept:
+            report.removed.append(f"{label}/{relative.as_posix()}")
+            report.deletes.append(dest / relative)
 
 
 def run(args: argparse.Namespace) -> int:
@@ -139,25 +147,34 @@ def run(args: argparse.Namespace) -> int:
             print(f"error: {root} is not a plugin root (no .claude-plugin/plugin.json)", file=sys.stderr)
             return 2
 
-    skills = args.skill or [path.name for path in sorted((dest_root / "skills").glob("*")) if path.is_dir()]
-    scripts = args.script or [path.name for path in sorted((dest_root / "scripts").glob("*")) if path.is_file()]
+    requested_skills: list[str] = args.skill or []
+    requested_scripts: list[str] = args.script or []
+    invalid = [name for name in (*requested_skills, *requested_scripts) if not is_plain_name(name)]
+    if invalid:
+        print(f"error: not a plain name: {', '.join(invalid)}", file=sys.stderr)
+        return 2
 
-    missing = [name for name in skills if not (source_root / "skills" / name).is_dir()]
-    missing += [name for name in scripts if not (source_root / "scripts" / name).is_file()]
+    missing = [name for name in requested_skills if not (source_root / "skills" / name).is_dir()]
+    missing += [name for name in requested_scripts if not (source_root / "scripts" / name).is_file()]
     if missing:
         print(f"error: not in the source: {', '.join(missing)}", file=sys.stderr)
         return 2
 
+    # By default a skill or script that exists only in the destination was removed upstream: plan its removal.
+    skills = requested_skills or [path.name for path in sorted((dest_root / "skills").glob("*")) if path.is_dir()]
+    scripts = requested_scripts or [path.name for path in sorted((dest_root / "scripts").glob("*")) if path.is_file()]
+
     rules = build_scrub_rules(plugin_name(dest_root))
     report = Report()
     for name in skills:
-        sync_directory(
-            source_root / "skills" / name, dest_root / "skills" / name, f"skills/{name}", rules, args.apply, report
-        )
+        plan_directory(source_root / "skills" / name, dest_root / "skills" / name, f"skills/{name}", rules, report)
     for name in scripts:
-        sync_file(
-            source_root / "scripts" / name, dest_root / "scripts" / name, f"scripts/{name}", rules, args.apply, report
-        )
+        source_file = source_root / "scripts" / name
+        if source_file.is_file():
+            plan_file(source_file, dest_root / "scripts" / name, f"scripts/{name}", rules, report)
+        else:
+            report.removed.append(f"scripts/{name}")
+            report.deletes.append(dest_root / "scripts" / name)
 
     for line in report.added:
         print(f"ADDED {line}")
@@ -169,7 +186,18 @@ def run(args: argparse.Namespace) -> int:
     for line in report.residue:
         print(f"RESIDUE {line}")
     print(f"MODE {'apply' if args.apply else 'dry-run'}")
-    return 1 if report.residue else 0
+
+    if report.residue:
+        if args.apply:
+            print("error: residue found; nothing was written", file=sys.stderr)
+        return 1
+    if args.apply:
+        for target, content in report.writes.items():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+        for target in report.deletes:
+            target.unlink()
+    return 0
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:

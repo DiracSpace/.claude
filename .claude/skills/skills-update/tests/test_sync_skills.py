@@ -1,4 +1,5 @@
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -28,11 +29,7 @@ def make_skill(source: Path, name: str, body: str) -> None:
 
 
 def sync(source: Path, dest: Path, *extra: str) -> int:
-    return sync_sources(["--source", str(source), "--dest", str(dest), *extra])
-
-
-def sync_sources(argv: list[str]) -> int:
-    return sync_skills.run(sync_skills.parse_args(argv))
+    return sync_skills.run(sync_skills.parse_args(["--source", str(source), "--dest", str(dest), *extra]))
 
 
 @pytest.mark.parametrize(
@@ -96,8 +93,7 @@ def test_second_run_is_unchanged(plugins, capsys) -> None:
 
     out = capsys.readouterr().out
     assert "UNCHANGED 1" in out
-    assert "ADDED" not in out
-    assert "CHANGED" not in out.replace("UNCHANGED", "")
+    assert not [line for line in out.splitlines() if line.startswith(("ADDED", "CHANGED"))]
 
 
 def test_apply_removes_file_gone_from_source(plugins) -> None:
@@ -131,3 +127,65 @@ def test_non_plugin_source_exits_two(plugins, tmp_path) -> None:
     _, dest = plugins
 
     assert sync(tmp_path / "nowhere", dest) == 2
+
+
+def test_apply_with_residue_writes_nothing(plugins) -> None:
+    source, dest = plugins
+    make_skill(source, "clean", "fine\n")
+    make_skill(source, "dirty", "Contact EdWire support\n")
+
+    code = sync(source, dest, "--skill", "clean", "--skill", "dirty", "--apply")
+
+    assert code == 1
+    assert not (dest / "skills" / "clean").exists()
+    assert not (dest / "skills" / "dirty").exists()
+
+
+@pytest.mark.parametrize("name", ["..", ".", "a/b", "../x"])
+def test_path_like_name_exits_two_and_deletes_nothing(plugins, name) -> None:
+    source, dest = plugins
+    make_skill(source, "demo", "hello\n")
+    sync(source, dest, "--skill", "demo", "--apply")
+    manifest = dest / ".claude-plugin" / "plugin.json"
+
+    code = sync(source, dest, "--skill", name, "--apply")
+
+    assert code == 2
+    assert manifest.exists()
+
+
+def test_skill_removed_upstream_is_removed_without_blocking_others(plugins, capsys) -> None:
+    source, dest = plugins
+    make_skill(source, "keep", "hello\n")
+    make_skill(source, "gone", "bye\n")
+    sync(source, dest, "--skill", "keep", "--skill", "gone", "--apply")
+    shutil.rmtree(source / "skills" / "gone")
+    capsys.readouterr()
+
+    code = sync(source, dest, "--apply")
+
+    assert code == 0
+    assert "REMOVED skills/gone/SKILL.md" in capsys.readouterr().out
+    assert not (dest / "skills" / "gone" / "SKILL.md").exists()
+    assert (dest / "skills" / "keep" / "SKILL.md").exists()
+
+
+def test_binary_file_is_copied_unchanged(plugins) -> None:
+    source, dest = plugins
+    make_skill(source, "demo", "hello\n")
+    blob = bytes([0xFF, 0xFE, 0x00, 0x80])
+    (source / "skills" / "demo" / "logo.bin").write_bytes(blob)
+
+    sync(source, dest, "--skill", "demo", "--apply")
+
+    assert (dest / "skills" / "demo" / "logo.bin").read_bytes() == blob
+
+
+def test_crlf_content_round_trips_byte_for_byte(plugins) -> None:
+    source, dest = plugins
+    make_skill(source, "demo", "placeholder\n")
+    (source / "skills" / "demo" / "SKILL.md").write_bytes(b"a\r\nb\r\n")
+
+    sync(source, dest, "--skill", "demo", "--apply")
+
+    assert (dest / "skills" / "demo" / "SKILL.md").read_bytes() == b"a\r\nb\r\n"

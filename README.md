@@ -49,3 +49,15 @@ Dependencies resolve to releases at least seven days old (`exclude-newer` in `py
 ```
 
 It dry-runs, reports added, changed and removed files, and writes only after you approve. The scrub rules live in `build_scrub_rules` in `.claude/skills/skills-update/sync_skills.py`.
+
+### Differences from the source plugin
+
+The scrub renames what the skills generate, so a repository set up by the source plugin is not recognised by `dotnet-analysis-setup`:
+
+| Source                                      | `dotnet` plugin                      |
+| ------------------------------------------- | ------------------------------------ |
+| `EdGraph.CodeAnalysis.props`                | `CodeAnalysis.props`                 |
+| `edgraph-code-analysis` markers             | `code-analysis` markers              |
+| `EdGraphAnalysisLevel`, `EdGraphCodeAnalysisDisabled`, `EdGraphNoWarnGeneratedFunctionsObsolete` | `CodeAnalysisLevel`, `CodeAnalysisDisabled`, `NoWarnGeneratedFunctionsObsolete` |
+
+Before running the skill on such a repository, rename those names by hand, or the next apply adds a second props file and a second managed block.
