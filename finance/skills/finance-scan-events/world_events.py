@@ -10,7 +10,8 @@ and leaves judgment to the reader.
 News. For each `--query`, one request to the GDELT DOC 2.0 API in article-list mode, for
 English-language articles in the `--timespan`. The output has the article count (the API
 returns at most 250, so a count of 250 means "at least 250"), the number of outlets, the
-top outlets and source countries, and the newest headlines. GDELT asks for at most one
+top outlets and source countries, and the most relevant headlines. The API's relevance
+ranking is used because sorting by date put articles that only mention the term first. GDELT asks for at most one
 request every 5 seconds, so the script waits between requests and keeps each answer for an
 hour. A request GDELT refuses is retried twice, after 10 and 15 seconds. GDELT's timeline
 modes answered "too many requests" in testing, so the script does not use them.
@@ -196,7 +197,7 @@ def fetch_news(query: str, timespan: str, limit: int, opener: Opener, sleep: Sle
             "format": "json",
             "timespan": timespan,
             "maxrecords": GDELT_MAX_RECORDS,
-            "sort": "DateDesc",
+            "sort": "HybridRel",
         }
     )
     waits = list(GDELT_RETRY_WAITS)

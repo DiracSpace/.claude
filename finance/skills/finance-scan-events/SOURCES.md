@@ -14,6 +14,8 @@ The public sources the script uses, their limits, and what was tested live on 20
 - **Limit:** the service itself answers "Please limit requests to one every 5 seconds". No page states a daily limit. The script waits 5.5 seconds between requests and retries a refusal twice, after 10 and 15 seconds.
 - **Citation:** GDELT asks that any use cite the GDELT Project and link to the site. The about page says this for the datasets and does not say whether it covers the API, so the script and every report cite it.
 - **Tested live:** the article list answers, but the timeline modes (`timelinevolraw`, `timelinetone`) were refused with HTTP 429 in every attempt, so the script does not use them. Even the article list was refused on a first request in a burst, and answered on a later one.
+- **Headline order:** a date-sorted list put articles that only mention the term first (an "Iran" query returned headlines about the ECB and a diplomatic visit), so the script sorts by `HybridRel`, the API's documented relevance ranking. This change was not confirmed live: after about a dozen test requests in a few hours, GDELT refused every further request from the test address, even after waiting. Counts and outlets do not depend on the order.
+- **After many requests:** expect HTTP 429 for a while. The script reports it per query and keeps the others; wait before running a scan again.
 - **Not confirmed:** whether the API is meant for keyless use at any volume. The service points high-volume users to its n-grams dataset.
 
 ## adsb.lol

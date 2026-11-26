@@ -121,6 +121,7 @@ def test_the_request_asks_for_english_articles_of_the_timespan() -> None:
     assert "format=json" in url
     assert "timespan=3d" in url
     assert "maxrecords=250" in url
+    assert "sort=HybridRel" in url
     assert "sourcelang%3Aenglish" in url
     assert "Iran+Hormuz" in url
 
