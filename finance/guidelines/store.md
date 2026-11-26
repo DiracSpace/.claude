@@ -13,7 +13,7 @@ Where the finance skills keep the user's data. The store is `~/.finance/`, outsi
 ├─ rates.json                latest official rates, with their source
 ├─ journal/{timestamp}.md    one immutable entry per checkpoint
 ├─ .credentials/             tokens the user makes by hand, such as banxico.token
-└─ .cache/                   bookkeeping a script keeps, such as banxico-usage.json
+└─ .cache/                   what a script keeps between runs: banxico-usage.json (request ledger), banxico-series.json (latest values)
 ```
 
 There is one portfolio. A second portfolio is a second store, and no skill creates one.

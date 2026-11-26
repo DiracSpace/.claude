@@ -38,6 +38,22 @@ From the query-limits page. Banxico blocks the token when a limit is exceeded.
 - After a refused query the script sends nothing until `secondsToReset` has passed.
 - Never delete the ledger or call the API by another route to get around a refusal. A blocked token cannot be used until the reset.
 
+## Cache
+
+Banxico recommends caching, and the values change slowly, so the script keeps the last value of each series in `~/.finance/.cache/banxico-series.json` and serves it without a request while it is fresh.
+
+| Series              | Fresh for | Why                                                       |
+| ------------------- | --------- | --------------------------------------------------------- |
+| `FIX`, `TIIE28`     | 12 hours  | Banxico publishes each once per business day              |
+| `CETES28`           | 24 hours  | the rate changes once per weekly auction                  |
+| any other SIE id    | 12 hours  | the default, until the series' own schedule is known      |
+
+- A value served from the cache is not a request: it does not count against the budgets, and it is still served while the token is blocked.
+- `--max-age-hours` replaces every freshness above, and `--refresh` ignores the cache. Both still obey the query limits.
+- When a refresh fails or is not allowed, the script serves the last cached value marked `stale`, and the error says why. A stale value is never current.
+- Each cached value keeps `queried_at`, the time Banxico was last asked, so a report can say how old it is.
+- The cache holds values only, never the token.
+
 ## Series
 
 Ids from the official lists on the documentation and token pages. The script checks each title against the alias, because third-party sources disagree on some ids.

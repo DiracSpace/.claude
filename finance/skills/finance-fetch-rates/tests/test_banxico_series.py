@@ -49,6 +49,15 @@ def all_answers() -> dict[str, bytes | Exception]:
     }
 
 
+def cached_entry(value: float = 19.0, hours_ago: float = 1, title: str = "FIX") -> dict:
+    return {
+        "title": title,
+        "date": "2026-10-05",
+        "value": value,
+        "queried_at": (NOW - timedelta(hours=hours_ago)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+
+
 def test_collects_every_default_series_with_source_and_time() -> None:
     result, code = banxico_series.collect(list(banxico_series.DEFAULT_SERIES), TOKEN, Responder(all_answers()), NOW)
 
@@ -61,6 +70,8 @@ def test_collects_every_default_series_with_source_and_time() -> None:
         ("CETES28", "SF60633", "2026-10-02", 7.1),
         ("TIIE28", "SF60648", "2026-10-02", 7.5),
     ]
+    assert all(s["cached"] is False and s["stale"] is False for s in result["series"])
+    assert all(s["queried_at"] == "2026-10-05T18:00:00Z" for s in result["series"])
     assert result["errors"] == []
     assert result["warnings"] == []
 
@@ -290,21 +301,247 @@ def test_a_damaged_ledger_starts_empty_instead_of_crashing(tmp_path: Path, conte
     assert loaded.blocked_until is None
 
 
+def test_a_fresh_cached_value_is_served_without_a_request() -> None:
+    cache = banxico_series.Cache(entries={"SF43718": cached_entry(19.0, hours_ago=1)})
+    ledger = banxico_series.Ledger()
+    responder = Responder({})
+
+    result, code = banxico_series.collect(["FIX"], TOKEN, responder, NOW, ledger, cache)
+
+    assert code == 0
+    assert responder.requests == []
+    assert ledger.requests == []
+    assert result["series"][0]["value"] == 19.0
+    assert result["series"][0]["cached"] is True
+    assert result["series"][0]["stale"] is False
+
+
+def test_an_expired_cached_value_is_fetched_again_and_replaced() -> None:
+    cache = banxico_series.Cache(entries={"SF43718": cached_entry(19.0, hours_ago=13)})
+    responder = Responder(all_answers())
+
+    result, _ = banxico_series.collect(["FIX"], TOKEN, responder, NOW, banxico_series.Ledger(), cache)
+
+    assert len(responder.requests) == 1
+    assert result["series"][0]["value"] == 18.5123
+    assert result["series"][0]["cached"] is False
+    assert cache.entries["SF43718"]["queried_at"] == "2026-10-05T18:00:00Z"
+    assert cache.entries["SF43718"]["value"] == 18.5123
+
+
+def test_cetes_stays_fresh_for_a_day_but_fix_and_tiie_for_half_of_one() -> None:
+    entries = {
+        "SF43718": cached_entry(hours_ago=13),
+        "SF60633": cached_entry(hours_ago=13),
+        "SF60648": cached_entry(hours_ago=13),
+    }
+    responder = Responder(all_answers())
+
+    banxico_series.collect(
+        list(banxico_series.DEFAULT_SERIES),
+        TOKEN,
+        responder,
+        NOW,
+        banxico_series.Ledger(),
+        banxico_series.Cache(entries=entries),
+    )
+
+    queried = sorted(request.full_url.split("/series/")[1].split("/")[0] for request in responder.requests)
+    assert queried == ["SF43718", "SF60648"]
+
+
+def test_a_plain_series_id_uses_the_default_freshness() -> None:
+    cache = banxico_series.Cache(entries={"SF61745": cached_entry(hours_ago=11)})
+
+    _, code = banxico_series.collect(["SF61745"], TOKEN, Responder({}), NOW, banxico_series.Ledger(), cache)
+
+    assert code == 0
+
+
+def test_max_age_overrides_every_freshness() -> None:
+    cache = banxico_series.Cache(entries={"SF60633": cached_entry(hours_ago=2)})
+    responder = Responder(all_answers())
+
+    banxico_series.collect(
+        ["CETES28"], TOKEN, responder, NOW, banxico_series.Ledger(), cache, max_age=timedelta(hours=1)
+    )
+
+    assert len(responder.requests) == 1
+
+
+def test_refresh_asks_banxico_even_for_a_fresh_value() -> None:
+    cache = banxico_series.Cache(entries={"SF43718": cached_entry(hours_ago=0.1)})
+    responder = Responder(all_answers())
+
+    result, _ = banxico_series.collect(["FIX"], TOKEN, responder, NOW, banxico_series.Ledger(), cache, refresh=True)
+
+    assert len(responder.requests) == 1
+    assert result["series"][0]["cached"] is False
+
+
+def test_refresh_still_obeys_the_budget() -> None:
+    cache = banxico_series.Cache(entries={"SF43718": cached_entry(hours_ago=0.1)})
+    ledger = banxico_series.Ledger(requests=[NOW] * banxico_series.MINUTE_BUDGET)
+    responder = Responder(all_answers())
+
+    result, code = banxico_series.collect(["FIX"], TOKEN, responder, NOW, ledger, cache, refresh=True)
+
+    assert code == 4
+    assert responder.requests == []
+    assert result["series"][0]["value"] == 19.0
+
+
+def test_a_failed_refresh_serves_the_last_value_marked_stale() -> None:
+    cache = banxico_series.Cache(entries={"SF43718": cached_entry(19.0, hours_ago=30)})
+    responder = Responder({"SF43718": urllib.error.URLError("offline")})
+
+    result, code = banxico_series.collect(["FIX"], TOKEN, responder, NOW, banxico_series.Ledger(), cache)
+
+    assert code == 3
+    assert result["series"][0]["value"] == 19.0
+    assert result["series"][0]["stale"] is True
+    assert "could not be reached" in result["errors"][0]
+
+
+def test_one_fresh_and_one_failed_refresh_exits_one() -> None:
+    cache = banxico_series.Cache(entries={"SF43718": cached_entry(hours_ago=1), "SF60648": cached_entry(hours_ago=30)})
+    responder = Responder({"SF60648": http_error(500)})
+
+    result, code = banxico_series.collect(["FIX", "TIIE28"], TOKEN, responder, NOW, banxico_series.Ledger(), cache)
+
+    assert code == 1
+    assert [(s["alias"], s["stale"]) for s in result["series"]] == [("FIX", False), ("TIIE28", True)]
+
+
+def test_a_budget_refusal_still_serves_cached_values() -> None:
+    cache = banxico_series.Cache(entries={"SF43718": cached_entry(19.0, hours_ago=30)})
+    ledger = banxico_series.Ledger(blocked_until=NOW + timedelta(hours=1))
+    responder = Responder({})
+
+    result, code = banxico_series.collect(["FIX"], TOKEN, responder, NOW, ledger, cache)
+
+    assert code == 4
+    assert responder.requests == []
+    assert result["series"][0]["stale"] is True
+
+
+def test_fresh_values_are_served_even_while_the_token_is_blocked() -> None:
+    cache = banxico_series.Cache(entries={"SF43718": cached_entry(hours_ago=1)})
+    ledger = banxico_series.Ledger(blocked_until=NOW + timedelta(hours=1))
+
+    result, code = banxico_series.collect(["FIX"], TOKEN, Responder({}), NOW, ledger, cache)
+
+    assert code == 0
+    assert result["errors"] == []
+
+
+def test_only_the_series_that_need_fetching_count_against_the_budget() -> None:
+    cache = banxico_series.Cache(entries={"SF43718": cached_entry(hours_ago=1), "SF60633": cached_entry(hours_ago=1)})
+    ledger = banxico_series.Ledger(requests=[NOW] * (banxico_series.MINUTE_BUDGET - 1))
+
+    _, code = banxico_series.collect(
+        list(banxico_series.DEFAULT_SERIES), TOKEN, Responder(all_answers()), NOW, ledger, cache
+    )
+
+    assert code == 0
+
+
+def test_cache_survives_a_save_and_load(tmp_path: Path) -> None:
+    path = tmp_path / "cache" / "series.json"
+    cache = banxico_series.Cache(path=path, entries={"SF43718": cached_entry(19.0)})
+    cache.save()
+
+    assert banxico_series.Cache.load(path).entries == cache.entries
+
+
+@pytest.mark.parametrize("content", ["not json", "[]", "5", '{"SF43718": "nope"}', '{"SF43718": {"value": 1}}'])
+def test_a_damaged_cache_starts_empty_instead_of_crashing(tmp_path: Path, content: str) -> None:
+    path = tmp_path / "series.json"
+    path.write_text(content, encoding="utf-8")
+
+    assert banxico_series.Cache.load(path).entries == {}
+
+
+def test_a_bad_entry_is_dropped_and_a_good_one_kept(tmp_path: Path) -> None:
+    path = tmp_path / "series.json"
+    path.write_text(json.dumps({"SF43718": cached_entry(), "SF60633": {"value": "x"}}), encoding="utf-8")
+
+    assert list(banxico_series.Cache.load(path).entries) == ["SF43718"]
+
+
+def test_a_cached_entry_dated_in_the_future_is_not_fresh() -> None:
+    cache = banxico_series.Cache(entries={"SF43718": cached_entry(hours_ago=-5)})
+
+    assert cache.fresh("SF43718", NOW, timedelta(hours=12)) is None
+
+
+def test_cache_holds_no_token(tmp_path: Path) -> None:
+    cache = banxico_series.Cache(path=tmp_path / "series.json")
+
+    banxico_series.collect(["FIX"], TOKEN, Responder(all_answers()), NOW, banxico_series.Ledger(), cache)
+
+    assert TOKEN not in (tmp_path / "series.json").read_text(encoding="utf-8")
+
+
+def files(tmp_path: Path) -> list[str]:
+    return [
+        "--usage-file",
+        str(tmp_path / "usage.json"),
+        "--cache-file",
+        str(tmp_path / "series.json"),
+    ]
+
+
 def test_main_prints_json_writes_the_output_and_returns_zero(tmp_path: Path, monkeypatch, capsys) -> None:
     monkeypatch.setenv("SIE_API_TOKEN", TOKEN)
     target = tmp_path / "out" / "rates.json"
-    usage = tmp_path / "usage.json"
 
-    code = banxico_series.main(
-        ["--series", "FIX", "--output", str(target), "--usage-file", str(usage)], Responder(all_answers())
-    )
+    code = banxico_series.main(["--series", "FIX", "--output", str(target), *files(tmp_path)], Responder(all_answers()))
 
     printed = json.loads(capsys.readouterr().out)
     assert code == 0
     assert printed["series"][0]["alias"] == "FIX"
     assert json.loads(target.read_text(encoding="utf-8")) == printed
     assert TOKEN not in target.read_text(encoding="utf-8")
-    assert len(json.loads(usage.read_text(encoding="utf-8"))["requests"]) == 1
+    assert len(json.loads((tmp_path / "usage.json").read_text(encoding="utf-8"))["requests"]) == 1
+
+
+def test_main_serves_the_second_run_from_the_cache(tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.setenv("SIE_API_TOKEN", TOKEN)
+    first = Responder(all_answers())
+    second = Responder({})
+
+    banxico_series.main(["--series", "FIX", *files(tmp_path)], first)
+    capsys.readouterr()
+    code = banxico_series.main(["--series", "FIX", *files(tmp_path)], second)
+
+    printed = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert len(first.requests) == 1
+    assert second.requests == []
+    assert printed["series"][0]["cached"] is True
+    assert len(json.loads((tmp_path / "usage.json").read_text(encoding="utf-8"))["requests"]) == 1
+
+
+def test_main_refresh_flag_asks_again(tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.setenv("SIE_API_TOKEN", TOKEN)
+    banxico_series.main(["--series", "FIX", *files(tmp_path)], Responder(all_answers()))
+    capsys.readouterr()
+    again = Responder(all_answers())
+
+    banxico_series.main(["--series", "FIX", "--refresh", *files(tmp_path)], again)
+
+    assert len(again.requests) == 1
+
+
+@pytest.mark.parametrize("hours", ["0", "-1", "abc"])
+def test_main_rejects_a_bad_max_age(tmp_path: Path, monkeypatch, hours: str) -> None:
+    monkeypatch.setenv("SIE_API_TOKEN", TOKEN)
+
+    with pytest.raises(SystemExit) as exit_info:
+        banxico_series.main(["--series", "FIX", "--max-age-hours", hours, *files(tmp_path)], Responder({}))
+
+    assert exit_info.value.code == 2
 
 
 def test_main_writes_nothing_when_every_series_failed(tmp_path: Path, monkeypatch) -> None:
@@ -312,7 +549,7 @@ def test_main_writes_nothing_when_every_series_failed(tmp_path: Path, monkeypatc
     target = tmp_path / "rates.json"
 
     code = banxico_series.main(
-        ["--series", "FIX", "--output", str(target), "--usage-file", str(tmp_path / "usage.json")],
+        ["--series", "FIX", "--output", str(target), *files(tmp_path)],
         Responder({"SF43718": http_error(403)}),
     )
 
@@ -323,9 +560,7 @@ def test_main_writes_nothing_when_every_series_failed(tmp_path: Path, monkeypatc
 def test_main_exits_two_without_a_token(tmp_path: Path, monkeypatch, capsys) -> None:
     monkeypatch.delenv("SIE_API_TOKEN", raising=False)
 
-    code = banxico_series.main(
-        ["--token-file", str(tmp_path / "none"), "--usage-file", str(tmp_path / "usage.json")], Responder({})
-    )
+    code = banxico_series.main(["--token-file", str(tmp_path / "none"), *files(tmp_path)], Responder({}))
 
     assert code == 2
     assert "no token" in capsys.readouterr().err
@@ -334,4 +569,4 @@ def test_main_exits_two_without_a_token(tmp_path: Path, monkeypatch, capsys) -> 
 def test_main_exits_two_for_a_bad_series_name(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("SIE_API_TOKEN", TOKEN)
 
-    assert banxico_series.main(["--series", "../etc", "--usage-file", str(tmp_path / "usage.json")], Responder({})) == 2
+    assert banxico_series.main(["--series", "../etc", *files(tmp_path)], Responder({})) == 2
