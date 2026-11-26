@@ -84,3 +84,5 @@ uv run pytest dotnet
 ```
 
 Report what was applied, the dry-run result, and the test result. A failing test is reported with its output, never hidden. Name every skill the user declined, so the next run does not present it as a surprise.
+
+State the version bump that `dotnet/.claude-plugin/plugin.json` needs under "Plugin versions" in `.claude/CLAUDE.md`, sized by the largest change the run applied. Apply it only when the user asks.
