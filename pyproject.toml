@@ -17,7 +17,7 @@ package = false
 exclude-newer = "7 days"
 
 [tool.pytest.ini_options]
-testpaths = ["dotnet", ".claude/skills"]
+testpaths = ["dotnet", "finance", ".claude/skills"]
 addopts = "-p no:cacheprovider"
 
 [tool.ruff]

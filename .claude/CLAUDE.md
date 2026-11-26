@@ -8,11 +8,16 @@ skills/<skill-name>/           one directory per personal skill, holding a SKILL
 rules/                         rules loaded into every session
 .claude-plugin/                the plugin marketplace manifest
 dotnet/                        the dotnet plugin: skills/, scripts/ shared by its skills
+finance/                       the finance plugin: skills/, guidelines/ shared by its skills
 ```
 
 ## The dotnet plugin is synced
 
 `dotnet/` is a de-branded copy of skills maintained elsewhere. Never edit it by hand: run the `skills-update` skill (`.claude/skills/skills-update/`) with the source plugin's path, and fix a wrong result in its `build_scrub_rules`. Ruff and ty skip `dotnet/`; pytest does not.
+
+## The finance plugin
+
+`finance/` is written here, not synced. Its skills run as a loop (`finance-define-goal`, `finance-pick-candidates`, `finance-research-candidate`, `finance-project-growth`, `finance-write-plan`, `finance-checkpoint`) over the store `~/.finance/`. A rule shared by skills lives in `finance/guidelines/`, never in a skill. The store holds personal figures: never copy it into this repository.
 
 ## Python scripts
 

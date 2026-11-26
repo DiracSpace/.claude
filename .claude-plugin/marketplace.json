@@ -12,6 +12,14 @@
       "author": {
         "name": "DiracSpace"
       }
+    },
+    {
+      "name": "finance",
+      "source": "./finance",
+      "description": "Portfolio review loop: define a goal, pick candidates, research them, project 3-month outcomes, write the plan and keep a journal.",
+      "author": {
+        "name": "DiracSpace"
+      }
     }
   ]
 }

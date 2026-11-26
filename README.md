@@ -34,10 +34,12 @@ Dependencies resolve to releases at least seven days old (`exclude-newer` in `py
 | Plugin   | Skills                                                          |
 | -------- | --------------------------------------------------------------- |
 | `dotnet` | `cpm-setup`, `dotnet-analysis-setup`, `dotnet-analysis-fix`     |
+| `finance` | `finance-define-goal`, `finance-pick-candidates`, `finance-research-candidate`, `finance-project-growth`, `finance-write-plan`, `finance-checkpoint` |
 
 ```claude
 /plugin marketplace add DiracSpace/.claude
 /plugin install dotnet@diracspace
+/plugin install finance@diracspace
 ```
 
 ## Updating the dotnet plugin
@@ -61,3 +63,18 @@ The scrub renames what the skills generate, so a repository set up by the source
 | `EdGraphAnalysisLevel`, `EdGraphCodeAnalysisDisabled`, `EdGraphNoWarnGeneratedFunctionsObsolete` | `CodeAnalysisLevel`, `CodeAnalysisDisabled`, `NoWarnGeneratedFunctionsObsolete` |
 
 Before running the skill on such a repository, rename those names by hand, or the next apply adds a second props file and a second managed block.
+
+## Finance plugin
+
+A loop of small skills that reviews a portfolio and ends with a one-page plan. Data lives in `~/.finance/`, outside this repository.
+
+```claude
+/finance:finance-define-goal
+/finance:finance-pick-candidates
+/finance:finance-research-candidate <ticker>
+/finance:finance-project-growth
+/finance:finance-write-plan
+/finance:finance-checkpoint
+```
+
+Each skill offers the next one when it finishes. The projection is a model with stated assumptions, not a forecast, and the skills never place orders. This is not personal financial advice.
