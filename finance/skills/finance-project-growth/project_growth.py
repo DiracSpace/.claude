@@ -38,6 +38,7 @@ import random
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import SupportsFloat
 
 TRADING_DAYS_PER_YEAR = 252
 DEFAULT_DAYS = 63
@@ -46,10 +47,30 @@ DEFAULT_PATHS = 10_000
 DEFAULT_SEED = 42
 LOSS_THRESHOLD = -0.10
 MAX_PATHS = 200_000
+MAX_DAYS = 2520
+MAX_VOLATILITY = 5.0
+MAX_ABS_RETURN = 10.0
 
 
 class InputError(ValueError):
     pass
+
+
+def finite(value: SupportsFloat | str | bytes, name: str) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as error:
+        raise InputError(f"{name} must be a number") from error
+    if not math.isfinite(number):
+        raise InputError(f"{name} must be finite")
+    return number
+
+
+def whole(value: SupportsFloat | str | bytes, name: str) -> int:
+    number = finite(value, name)
+    if number != int(number):
+        raise InputError(f"{name} must be a whole number")
+    return int(number)
 
 
 @dataclass(frozen=True)
@@ -73,10 +94,11 @@ class Scenario:
 
 def parse_scenario(data: dict) -> Scenario:
     try:
-        capital = float(data["capital"])
+        raw_capital = data["capital"]
         raw_positions = data["positions"]
     except (KeyError, TypeError) as error:
         raise InputError(f"missing required field: {error}") from error
+    capital = finite(raw_capital, "capital")
 
     if capital <= 0:
         raise InputError("capital must be positive")
@@ -86,28 +108,32 @@ def parse_scenario(data: dict) -> Scenario:
     positions = []
     for raw in raw_positions:
         try:
-            position = Position(
-                ticker=str(raw["ticker"]),
-                weight=float(raw["weight"]),
-                annual_return=float(raw["annual_return"]),
-                annual_volatility=float(raw["annual_volatility"]),
-            )
-        except (KeyError, TypeError, ValueError) as error:
-            raise InputError(f"invalid position {raw!r}: {error}") from error
+            ticker = str(raw["ticker"])
+            raw_fields = (raw["weight"], raw["annual_return"], raw["annual_volatility"])
+        except (KeyError, TypeError) as error:
+            raise InputError(f"invalid position {raw!r}: missing {error}") from error
+        position = Position(
+            ticker=ticker,
+            weight=finite(raw_fields[0], f"{ticker}: weight"),
+            annual_return=finite(raw_fields[1], f"{ticker}: annual_return"),
+            annual_volatility=finite(raw_fields[2], f"{ticker}: annual_volatility"),
+        )
         if not 0 < position.weight <= 1:
-            raise InputError(f"{position.ticker}: weight must be in (0, 1]")
-        if position.annual_volatility < 0:
-            raise InputError(f"{position.ticker}: annual_volatility must not be negative")
+            raise InputError(f"{ticker}: weight must be in (0, 1]")
+        if not 0 <= position.annual_volatility <= MAX_VOLATILITY:
+            raise InputError(f"{ticker}: annual_volatility must be in [0, {MAX_VOLATILITY}]")
+        if abs(position.annual_return) > MAX_ABS_RETURN:
+            raise InputError(f"{ticker}: annual_return must be within +/-{MAX_ABS_RETURN}")
         positions.append(position)
 
     if sum(position.weight for position in positions) > 1 + 1e-9:
         raise InputError("weights sum to more than 1")
 
-    days = int(data.get("days", DEFAULT_DAYS))
-    correlation = float(data.get("correlation", DEFAULT_CORRELATION))
-    paths = int(data.get("paths", DEFAULT_PATHS))
-    if days < 1:
-        raise InputError("days must be at least 1")
+    days = whole(data.get("days", DEFAULT_DAYS), "days")
+    correlation = finite(data.get("correlation", DEFAULT_CORRELATION), "correlation")
+    paths = whole(data.get("paths", DEFAULT_PATHS), "paths")
+    if not 1 <= days <= MAX_DAYS:
+        raise InputError(f"days must be in [1, {MAX_DAYS}]")
     if not 0 <= correlation <= 1:
         raise InputError("correlation must be in [0, 1]")
     if not 1 <= paths <= MAX_PATHS:
@@ -119,7 +145,7 @@ def parse_scenario(data: dict) -> Scenario:
         days=days,
         correlation=correlation,
         paths=paths,
-        seed=int(data.get("seed", DEFAULT_SEED)),
+        seed=whole(data.get("seed", DEFAULT_SEED), "seed"),
         positions=tuple(positions),
     )
 

@@ -41,7 +41,7 @@ Set each weight from the profile's capital and `objectives.md`:
 - at least three positions, or one broad ETF;
 - weights sum to at most 1, and the remainder is cash.
 
-Present the table: ticker, weight, amount, price, volatility, annual return assumed. Ask the user to confirm or change it.
+Present the table: ticker, weight, amount, price with its currency, volatility, annual return assumed. Name each candidate whose price currency differs from the profile's: the model takes every return in the profile's currency and excludes exchange-rate movement. Ask the user to confirm or change the allocation.
 
 ### Step 3 — Write the scenario
 
@@ -60,7 +60,7 @@ uv run --no-project "{path-to-skill}/project_growth.py" --input "{store}/project
 
 ### Step 5 — Relay the result
 
-Report one table per position and one for the portfolio: the 5th, median and 95th percentile value, the probability of a gain and the probability of a loss of 10% or more. State the assumptions that produced them: window, correlation, and each return and volatility.
+Report one table per position and one for the portfolio: the 5th, median and 95th percentile value, the probability of a gain and the probability of a loss of 10% or more. State the assumptions that produced them: window, correlation, each return and volatility, and the exclusion of exchange-rate movement when Step 2 named a candidate in another currency.
 
 Name the largest loss the 5th percentile shows. Compare the median with the profile's target, and say when the target lies above the 95th percentile.
 

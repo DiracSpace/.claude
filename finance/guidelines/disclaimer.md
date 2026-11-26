@@ -12,3 +12,4 @@ Every report the finance skills write carries the disclaimer below, once, at its
 - Name the largest loss the model shows next to every gain it shows.
 - Say **not found** or **unverified** instead of filling a gap.
 - Write amounts with their currency.
+- Say that the model excludes exchange-rate movement whenever an amount or price changes currency.
