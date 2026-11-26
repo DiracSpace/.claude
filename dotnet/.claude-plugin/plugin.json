@@ -1,0 +1,8 @@
+{
+  "name": "dotnet",
+  "description": ".NET development utilities: Central Package Management and analyzer setup and fixes.",
+  "version": "0.1.0",
+  "author": {
+    "name": "DiracSpace"
+  }
+}

@@ -4,5 +4,14 @@
   "owner": {
     "name": "DiracSpace"
   },
-  "plugins": []
+  "plugins": [
+    {
+      "name": "dotnet",
+      "source": "./dotnet",
+      "description": ".NET development utilities: Central Package Management and analyzer setup and fixes.",
+      "author": {
+        "name": "DiracSpace"
+      }
+    }
+  ]
 }

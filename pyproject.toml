@@ -17,15 +17,20 @@ package = false
 exclude-newer = "7 days"
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "skills"]
+testpaths = ["dotnet", ".claude/skills"]
 addopts = "-p no:cacheprovider"
 
 [tool.ruff]
 line-length = 120
 target-version = "py314"
+# dotnet/ is synced from upstream by the skills-update skill; local edits would be overwritten.
+extend-exclude = ["dotnet"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "UP", "W"]
 
 [tool.ty.environment]
 python-version = "3.14"
+
+[tool.ty.src]
+exclude = ["dotnet"]

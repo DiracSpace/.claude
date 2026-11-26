@@ -3,16 +3,20 @@
 This repository is the personal `~/.claude` directory. Only configuration is tracked; Claude Code's runtime state is gitignored.
 
 ```
-skills/<skill-name>/     one directory per personal skill, holding a SKILL.md
-rules/                   rules loaded into every session
-.claude-plugin/          the plugin marketplace manifest
-<plugin>/                one directory per plugin the marketplace lists
-tests/                   tests for Python scripts
+skills/<skill-name>/           one directory per personal skill, holding a SKILL.md
+.claude/skills/<skill-name>/   skills that only make sense inside this repository
+rules/                         rules loaded into every session
+.claude-plugin/                the plugin marketplace manifest
+dotnet/                        the dotnet plugin: skills/, scripts/ shared by its skills
 ```
+
+## The dotnet plugin is synced
+
+`dotnet/` is a de-branded copy of skills maintained elsewhere. Never edit it by hand: run the `skills-update` skill (`.claude/skills/skills-update/`) with the source plugin's path, and fix a wrong result in its `build_scrub_rules`. Ruff and ty skip `dotnet/`; pytest does not.
 
 ## Python scripts
 
-Scripts that back a skill live in that skill's directory and run through uv: `uv run skills/<skill-name>/<script>.py`. `pyproject.toml` is the single project file; the environment is a virtual project (`package = false`), so there is nothing to build or install. See the root `CLAUDE.md` for the commands.
+Scripts that back a skill live in that skill's directory and run through uv: `uv run skills/<skill-name>/<script>.py`. A script a skill ships for other repositories runs as `uv run --no-project <script>.py`, so the target repository's own `pyproject.toml` is never read or modified. `pyproject.toml` is the single project file; the environment is a virtual project (`package = false`), so there is nothing to build or install. See the root `CLAUDE.md` for the commands.
 
 Before finishing a change to Python code, run `uv run ruff check --fix`, `uv run ruff format`, `uv run ty check` and `uv run pytest`.
 
