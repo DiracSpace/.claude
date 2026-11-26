@@ -1,10 +1,13 @@
+import json
 import sys
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import build_sample_pdf  # noqa: E402
 import parse_gbm_statement  # noqa: E402
 
 STATEMENT = """RESUMEN DEL PORTAFOLIO
@@ -145,3 +148,57 @@ def test_main_refuses_an_xml_invoice(tmp_path: Path, capsys) -> None:
 
 def test_main_exits_two_for_a_missing_file(tmp_path: Path) -> None:
     assert parse_gbm_statement.main([str(tmp_path / "missing.pdf")]) == 2
+
+
+SAMPLE_PDF = Path(__file__).resolve().parent / "fixtures" / "sample_gbm_statement.pdf"
+
+
+def test_sample_pdf_holds_the_invented_identifiers_the_next_tests_rely_on() -> None:
+    text = parse_gbm_statement.extract_text(SAMPLE_PDF)
+
+    assert "JANE DOE" in text
+    assert "ABC12345" in text
+    assert "012345678901234567" in text
+
+
+def test_pdf_text_parses_to_positions_cash_and_total() -> None:
+    result = parse_gbm_statement.parse_statement(parse_gbm_statement.extract_text(SAMPLE_PDF))
+
+    assert result["statement_date"] == "2026-08-31"
+    assert result["currency"] == "MXN"
+    assert [(p["symbol"], p["series"], p["quantity"]) for p in result["positions"]] == [
+        ("VOO", "*", 3),
+        ("AAPL", "*", 2),
+    ]
+    assert result["positions"][0]["average_cost"] == 400.0
+    assert result["positions"][0]["market_value"] == 1320.0
+    assert result["cash"] == 105.5
+    assert result["portfolio_value"] == 2645.5
+    assert result["reconciles"] is True
+    assert result["warnings"] == []
+
+
+def test_main_prints_json_for_the_sample_pdf_without_any_identifier(capsys) -> None:
+    code = parse_gbm_statement.main([str(SAMPLE_PDF)])
+
+    printed = capsys.readouterr().out
+    assert code == 0
+    assert json.loads(printed)["portfolio_value"] == 2645.5
+    for identifier in ("JANE", "DOE", "ABC12345", "XAXX010101000", "012345678901234567", "Alex Sample"):
+        assert identifier not in printed
+
+
+def test_main_exits_two_for_a_pdf_that_is_not_a_statement(tmp_path: Path, capsys) -> None:
+    other = tmp_path / "other.pdf"
+    other.write_bytes(build_sample_pdf.build_pdf([["Just an invoice", "Nothing about a portfolio"]]))
+
+    code = parse_gbm_statement.main([str(other)])
+
+    assert code == 2
+    assert "not a GBM monthly statement" in capsys.readouterr().err
+
+
+def test_committed_sample_pdf_matches_its_generator() -> None:
+    expected = build_sample_pdf.build_pdf([build_sample_pdf.PAGE_ONE, build_sample_pdf.PAGE_TWO])
+
+    assert SAMPLE_PDF.read_bytes() == expected
