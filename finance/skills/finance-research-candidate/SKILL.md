@@ -44,7 +44,9 @@ State the identity in one line before going further. Note when `<ticker>` is not
 
 Work through sections 1 to 7 of `due-diligence.md` for the asset type, using its primary sources. For the objectives `objectives.md` says weigh them, add sections 8 and 9, by the method in `event-risk.md`: search the last 30 days of primary sources, then established outlets, for the candidate, its sector and the countries it depends on.
 
-For sections 8 and 9, read `{store}/events.json` when it exists and is less than a day old. Otherwise invoke [`finance-scan-events`](../finance-scan-events/SKILL.md), passing the topics and regions the candidate depends on. Its output is context, never a signal on its own. Spend the most effort on the sections `objectives.md` weighs for the profile's objective.
+For sections 8 and 9, read `{store}/events.json` when it exists and is less than a day old. Otherwise invoke [`finance-scan-events`](../finance-scan-events/SKILL.md), passing the topics and regions the candidate depends on. Its output is context, never a signal on its own.
+
+For a resource or commodity-linked candidate (an oil, gas, gold or metals producer, a royalty company or a commodity fund), run sections 8 and 9 whatever the objective. Name the governments and bodies that can move its commodity, and the channels, as `event-risk.md` says under "Resource and commodity-linked candidates", and pass them to `finance-scan-events` as topics and regions. Spend the most effort on the sections `objectives.md` weighs for the profile's objective.
 
 Collect, for each figure, its value, source URL and as-of date. Gather the model inputs the checklist ends with: price, annualized volatility, and the annual return assumption with its basis.
 

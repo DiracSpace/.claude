@@ -23,7 +23,7 @@ These rules come first, because this topic attracts strong opinions, the user's 
 
 ## 8. Policy and political risk
 
-For the candidate, its sector and the countries it sells to or buys from, search the last 30 days of primary sources first (Federal Register and executive actions, Treasury sanctions lists, Commerce export controls, trade and tariff announcements, regulators' and courts' releases), then the established outlets.
+For the candidate, its sector and the countries it sells to or buys from, and for the actions of any large government, not only one, search the last 30 days of primary sources first (Federal Register and executive actions, Treasury sanctions lists, Commerce export controls, trade and tariff announcements, regulators' and courts' releases), then the established outlets.
 
 Check each of these, and write the date and source of what is found:
 
@@ -44,6 +44,31 @@ Check each of these, with sources:
 - **Scheduled events** inside the holding period: elections, summits, sanction reviews, central-bank meetings, ceasefire or tariff deadlines.
 - **Public indicators**, from [`finance-scan-events`](../skills/finance-scan-events/SKILL.md): reporting volume and sources on a topic, and the aircraft that broadcast their position inside a region or heading toward it. They are context and never a signal on their own. Public aircraft data misses many military flights, and absence of aircraft is not evidence of calm.
 
+## Resource and commodity-linked candidates
+
+An oil or gas producer, a gold or metals miner, a royalty company or a commodity fund is exposed to government action as part of its business, not as noise. Its price follows a commodity that governments can restrict, tax, sanction, stockpile, buy or fight over. So sections 8 and 9 apply to these candidates for **every** objective.
+
+**Name the actors.** The report lists the governments and bodies that can move the price of the candidate's commodity, from sources, and not from a fixed list. Look at four groups:
+
+- the largest producers, and the alliances they belong to;
+- the largest buyers and holders, including central banks;
+- the governments that can sanction or restrict trade in it, among them the United States, China, Russia, the United Kingdom, Germany, France and other members of the European Union, whichever apply to this commodity;
+- the governments along its transit routes, and where it is mined or drilled.
+
+**Name the channels.** For each actor, say which of these channels is live, with a source and date, and which is not:
+
+| Commodity            | Channels through which a government can move the price                                                                                                   |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Oil and gas          | Production quotas and alliance decisions; sanctions, embargoes and price caps on a producer's exports; releases from or purchases for strategic reserves; fighting or blockades at fields, pipelines and straits |
+| Gold                 | Purchases and sales by central banks; the freezing of reserves, and sanctions that push holders toward gold; demand for a haven when tension rises; royalties and licences where it is mined |
+| Industrial and critical metals (copper, lithium, nickel, rare earths, uranium) | Export bans, licences and tariffs on ore or processed metal; state ownership, royalties and licence rules where it is mined; stockpile policy; defence and industrial demand |
+
+**Apply the evidence rules above to every link.** A channel is live only when a source shows an act or an official statement. "A government could" is not an event.
+
+**What changes for the verdict.** The effect table below applies in full for `swing` and `short-term-growth`. For `long-term`, a live event marks the section `caution`, and the verdict and the position size change only when the issuer is sanctioned or a dated, binary event resolves inside the holding period.
+
+**A gain from tension is still a risk.** A position that rises while tension rises falls when the tension ends. The report says which way each live event pushes the candidate, and what ends the push.
+
 ## How event risk changes the verdict
 
 | Situation                                                                                  | Effect                                                                                  |
@@ -54,7 +79,7 @@ Check each of these, with sources:
 | Sanctions, a delisting risk or a ban on the **issuer** itself                              | Red flag in `due-diligence.md`: the verdict is `avoid`                                   |
 | The event helps the candidate (for example a defense or gold exposure in rising tension)   | Still `caution`: a position that rises on tension falls when the tension ends           |
 
-For `long-term`, record the finding in the report and change nothing else, unless the issuer is sanctioned.
+For `long-term`, record the finding in the report and change nothing else, unless the issuer is sanctioned, or the candidate is resource or commodity-linked, which the section above covers.
 
 ## What to put in the report
 

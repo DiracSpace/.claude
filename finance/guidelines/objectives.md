@@ -8,6 +8,10 @@ How the user's objective changes the research and the plan. The values are defau
 | `short-term-growth` | 3 to 12 months    | 2 revenue growth, 3 valuation against growth, 5 catalysts, 8 policy, 9 geopolitics  | 15%              | stop 10% to 15% below entry; review monthly   | growth stocks, sector ETFs               |
 | `long-term`         | 3 years or longer | 1 to 4 fundamentals, 3 valuation, dividend sustainability, 8 and 9 noted only  | 10% a stock; 25% a broad ETF | no price stop; review the thesis every quarter | broad ETFs, quality stocks, sound Fibras |
 
+## Resource and commodity-linked candidates
+
+Oil, gas, gold and metals producers and funds apply sections 8 and 9 of [`due-diligence.md`](./due-diligence.md) for every objective, because government action is part of what sets their price. [`event-risk.md`](./event-risk.md) names the actors and channels, and says what changes for a `long-term` candidate.
+
 ## Risk tolerance
 
 The user's risk tolerance scales the largest position:

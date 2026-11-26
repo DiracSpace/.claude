@@ -63,7 +63,7 @@ Whether the candidate matches the user's time horizon, risk tolerance and portfo
 
 ## 8 and 9. Policy and geopolitical risk
 
-Government action and world events. [`event-risk.md`](./event-risk.md) holds the method, the evidence rules and the effect on the verdict. Sections 8 and 9 are required for `swing` and `short-term-growth`. For `long-term`, record what the research finds and change nothing else, unless the issuer is sanctioned.
+Government action and world events. [`event-risk.md`](./event-risk.md) holds the method, the evidence rules and the effect on the verdict. Sections 8 and 9 are required for `swing` and `short-term-growth`, and for every resource or commodity-linked candidate whatever the objective. For any other `long-term` candidate, record what the research finds and change nothing else, unless the issuer is sanctioned.
 
 ## Red flags
 

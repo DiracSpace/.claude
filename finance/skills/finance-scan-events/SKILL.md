@@ -36,7 +36,7 @@ Read `{store}/profile.md`, when it exists. The objective decides how much weight
 
 Write each topic as a query of one to three words. A long phrase matches few articles: a narrow query such as `Venezuela oil sanctions` returned a single article in testing, where `Venezuela oil` is broader. Use `--timespan 3d` for a narrow topic and the default `1d` for a broad one.
 
-For a candidate that depends on resources from a country, take the countries from section 9 of the research (exposure by country and commodity). Use a built-in region where one covers the country. Otherwise give a box with `--box name=south,west,north,east`, using the country's approximate bounds, and say that the box is approximate. A box does not cross the date line.
+For a resource or commodity-linked candidate, make each topic a pair of an actor and the commodity, such as a government with the commodity, or a producer alliance with it, and add one for the transit route or the sanction in question. Take the producing and transit countries from section 9 of the research (exposure by country and commodity), and the actors from `event-risk.md`. Use a built-in region where one covers the country. Otherwise give a box with `--box name=south,west,north,east`, using the country's approximate bounds, and say that the box is approximate. A box does not cross the date line.
 
 Run `uv run --script "{path-to-skill}/world_events.py" --list-regions` when unsure which regions exist.
 

@@ -22,7 +22,7 @@
 
 ## Event watch
 
-<!-- One line per live event that touches the candidate: date, kind (fact, reported or alleged), source URL, and why it touches the candidate. Add what was searched and not found. State the effect on the verdict from event-risk.md. Write "None found in the last 30 days." when there is none. Drop this section for a long-term objective with nothing found. -->
+<!-- One line per live event that touches the candidate: date, the government or body acting, kind (fact, reported or alleged), source URL, which way it pushes the candidate, and what would end the push. Add what was searched and not found. State the effect on the verdict from event-risk.md. Write "None found in the last 30 days." when there is none. Drop this section for a long-term objective with nothing found. -->
 
 ## Red flags
 
