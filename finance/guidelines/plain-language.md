@@ -40,6 +40,18 @@ A plan with a monthly amount says what to do with it, or says that nothing fits 
 
 It names the kind of candidate to look for, and the skill that finds and researches it, and never names a security that has not been researched.
 
+## Simple technical English
+
+The sentences follow the ideas of ASD-STE100 Simplified Technical English. They are for a reader who may not read English as a first language.
+
+- One idea in each sentence, and about 20 words at most.
+- Active voice: "The model ran 10,000 paths", not "10,000 paths were run".
+- One word for one meaning. Use the glossary above: say "bad case" every time, never "downside", "worst-ish case" or "tail".
+- Plain verbs: "use", "buy", "check", "wait". Not "utilize", "acquire", "ascertain".
+- Give a step as a command: "Check the live price."
+- Say the number and the currency each time: "2,379.94 MXN".
+- No idiom, no joke, no jargon the glossary lacks. When a new term is needed, add it to the glossary first.
+
 ## Never
 
 - Never use a plain-language sentence to say a result is certain. "Likely" and "most runs" are fine; "will" and "sure" are not.

@@ -34,7 +34,7 @@ Dependencies resolve to releases at least seven days old (`exclude-newer` in `py
 | Plugin   | Skills                                                          |
 | -------- | --------------------------------------------------------------- |
 | `dotnet` | `cpm-setup`, `dotnet-analysis-setup`, `dotnet-analysis-fix`     |
-| `finance` | `finance-define-goal`, `finance-pick-candidates`, `finance-research-candidate`, `finance-project-growth`, `finance-write-plan`, `finance-checkpoint`, `finance-import-holdings`, `finance-fetch-rates`, `finance-scan-events`, `finance-register-source` |
+| `finance` | `finance-define-goal`, `finance-pick-candidates`, `finance-research-candidate`, `finance-project-growth`, `finance-write-plan`, `finance-checkpoint`, `finance-import-holdings`, `finance-fetch-rates`, `finance-scan-events`, `finance-register-source`, `finance-next-step` |
 
 ```claude
 /plugin marketplace add DiracSpace/.claude
@@ -79,6 +79,7 @@ A loop of small skills that reviews a portfolio and ends with a one-page plan. D
 /finance:finance-fetch-rates [series]
 /finance:finance-scan-events <topics> [regions]
 /finance:finance-register-source <ticker> [site] [file]
+/finance:finance-next-step [more | what you did | what you want to buy]
 ```
 
-Each skill offers the next one when it finishes. The projection is a model with stated assumptions, not a forecast, and the skills never place orders. This is not personal financial advice.
+`finance-next-step` is the guide to start with each month. It reads the store, gives one next step in plain words, checks a planned purchase against your own limits and keeps its place in `~/.finance/NEXT.md`. Each other skill offers the next one when it finishes. The projection is a model with stated assumptions, not a forecast, and the skills never place orders. This is not personal financial advice.
