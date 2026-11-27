@@ -5,6 +5,7 @@ The checklist `finance-research-candidate` applies to one candidate. Nothing is 
 ## Method
 
 - Use the last 3 to 5 years and the most recent quarters. Prefer consistent or improving results over one-off spikes.
+- Read the candidate's registered sources first: the issuer's own documents that [`finance-register-source`](../skills/finance-register-source/SKILL.md) keeps in `{store}/sources/`. Cite each figure as the document, its page and its as-of date, and mark a figure from an old document as the guideline in [`store.md`](./store.md) says. The registered site is where to look for anything newer.
 - Use primary sources first, then cross-check with a data provider:
 
   | Asset    | Primary source                                                  |

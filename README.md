@@ -34,7 +34,7 @@ Dependencies resolve to releases at least seven days old (`exclude-newer` in `py
 | Plugin   | Skills                                                          |
 | -------- | --------------------------------------------------------------- |
 | `dotnet` | `cpm-setup`, `dotnet-analysis-setup`, `dotnet-analysis-fix`     |
-| `finance` | `finance-define-goal`, `finance-pick-candidates`, `finance-research-candidate`, `finance-project-growth`, `finance-write-plan`, `finance-checkpoint`, `finance-import-holdings`, `finance-fetch-rates`, `finance-scan-events` |
+| `finance` | `finance-define-goal`, `finance-pick-candidates`, `finance-research-candidate`, `finance-project-growth`, `finance-write-plan`, `finance-checkpoint`, `finance-import-holdings`, `finance-fetch-rates`, `finance-scan-events`, `finance-register-source` |
 
 ```claude
 /plugin marketplace add DiracSpace/.claude
@@ -78,6 +78,7 @@ A loop of small skills that reviews a portfolio and ends with a one-page plan. D
 /finance:finance-import-holdings <file>
 /finance:finance-fetch-rates [series]
 /finance:finance-scan-events <topics> [regions]
+/finance:finance-register-source <ticker> [site] [file]
 ```
 
 Each skill offers the next one when it finishes. The projection is a model with stated assumptions, not a forecast, and the skills never place orders. This is not personal financial advice.
