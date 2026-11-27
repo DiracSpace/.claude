@@ -95,6 +95,42 @@ def test_warns_about_a_row_it_cannot_parse() -> None:
     assert any(warning.startswith("row not parsed") for warning in result["warnings"])
 
 
+def test_reads_a_row_whose_issuer_and_series_are_on_the_lines_above() -> None:
+    split = STATEMENT.replace(
+        " BBB *  1  1  0  100.500000  100.50  105.000000  101.000000  105.00  4.50  5.00\n",
+        " BBB\nSER\n 0  13  0  68.420769  889.47  69.350000  63.850000  105.00  4.50  5.00\n",
+    )
+
+    result = parse_gbm_statement.parse_statement(split)
+
+    row = result["positions"][1]
+    assert (row["symbol"], row["series"], row["quantity"], row["average_cost"]) == ("BBB", "SER", 13, 68.420769)
+    assert row["total_cost"] == 889.47
+    assert result["warnings"] == []
+
+
+def test_a_numbers_only_row_with_no_name_above_it_is_not_guessed() -> None:
+    nameless = STATEMENT.replace(
+        " BBB *  1  1  0  100.500000  100.50  105.000000  101.000000  105.00  4.50  5.00\n",
+        "ANTERIOR\n 0  13  0  68.420769  889.47  69.350000  63.850000  105.00  4.50  5.00\n",
+    )
+
+    result = parse_gbm_statement.parse_statement(nameless)
+
+    assert [position["symbol"] for position in result["positions"]] == ["AAA"]
+    assert any(warning.startswith("row not parsed") for warning in result["warnings"])
+
+
+def test_a_warning_never_prints_text_that_could_be_a_name() -> None:
+    cash_line = "EFECTIVO  0.00  110.50  5.00"
+    named = STATEMENT.replace(cash_line, cash_line + "\nJANE DOE  0.00  1.52  0.07")
+
+    result = parse_gbm_statement.parse_statement(named)
+
+    assert any("1.52" in warning for warning in result["warnings"])
+    assert "JANE" not in str(result["warnings"])
+
+
 def test_cash_only_statement_has_no_positions() -> None:
     cash_only = (
         "RESUMEN DEL PORTAFOLIO\n AL 30-JUN-26\n"

@@ -75,6 +75,14 @@ POSITION_ROW = re.compile(
     rf"\s+(?P<market_price>{AMOUNT})\s+(?P<previous_price>{AMOUNT})\s+(?P<market_value>{AMOUNT})"
     rf"\s+(?P<gain>{AMOUNT})\s+(?P<share>{AMOUNT})\s*$"
 )
+NUMBERS_ONLY_ROW = re.compile(
+    rf"^\s*(?P<previous>{AMOUNT})\s+(?P<quantity>{AMOUNT})"
+    rf"\s+(?P<lent>{AMOUNT})\s+(?P<average_cost>{AMOUNT})\s+(?P<total_cost>{AMOUNT})"
+    rf"\s+(?P<market_price>{AMOUNT})\s+(?P<previous_price>{AMOUNT})\s+(?P<market_value>{AMOUNT})"
+    rf"\s+(?P<gain>{AMOUNT})\s+(?P<share>{AMOUNT})\s*$"
+)
+NAME_LINE = re.compile(r"^\s*[A-Z0-9.&*]+\s*$")
+KNOWN_SECTIONS = ("DEUDA", "VALORES EN CORTO", "FONDO DE FONDOS", "GARANT", "DERIVADOS", "EFECTIVO MARGEN")
 SECTION_START = "DESGLOSE DEL PORTAFOLIO"
 SECTION_ENDS = ("TOTAL: RENTA VARIABLE", "EFECTIVO VALOR", "DESGLOSE DE MOVIMIENTOS")
 PARSED_CATEGORIES = ("RENTA VARIABLE", "EFECTIVO", "VALOR DEL PORTAFOLIO")
@@ -120,6 +128,7 @@ def closing_of(categories: dict[str, tuple[float, float]], prefix: str) -> float
 def parse_positions(lines: list[str], warnings: list[str]) -> list[dict]:
     positions: list[dict] = []
     in_section = False
+    names: list[str] = []
     for line in lines:
         if SECTION_START in line:
             in_section = True
@@ -129,11 +138,17 @@ def parse_positions(lines: list[str], warnings: list[str]) -> list[dict]:
         if line.strip().startswith(SECTION_ENDS):
             break
         match = POSITION_ROW.match(line)
+        symbol, series = (match["symbol"], match["series"]) if match else (None, None)
+        if match is None and len(names) == 2:
+            # Mexican-exchange rows print the issuer and the series on the two lines above the figures.
+            match = NUMBERS_ONLY_ROW.match(line)
+            symbol, series = names[0], names[1]
+        names = [*names, line.strip()][-2:] if NAME_LINE.match(line) else []
         if match:
             positions.append(
                 {
-                    "symbol": match["symbol"],
-                    "series": match["series"],
+                    "symbol": symbol,
+                    "series": series,
                     "quantity": number(match["quantity"]),
                     "average_cost": number(match["average_cost"]),
                     "total_cost": number(match["total_cost"]),
@@ -142,7 +157,8 @@ def parse_positions(lines: list[str], warnings: list[str]) -> list[dict]:
                 }
             )
         elif re.search(r"\d", line) and not line.strip().startswith(("Total", "TOTAL")) and len(line.split()) > 6:
-            warnings.append(f"row not parsed: {line.strip()}")
+            figures = " ".join(token for token in line.split() if re.fullmatch(AMOUNT, token))
+            warnings.append(f"row not parsed, figures: {figures}")
     return positions
 
 
@@ -163,7 +179,8 @@ def parse_statement(text: str) -> dict:
 
     for name, (_, closing) in categories.items():
         if closing > 0 and not name.startswith(PARSED_CATEGORIES):
-            warnings.append(f"section not parsed, closing balance {closing:.2f}: {name}")
+            label = name if name.upper().startswith(KNOWN_SECTIONS) else "a line that is not a known section"
+            warnings.append(f"section not parsed, closing balance {closing:.2f}: {label}")
 
     difference = round(portfolio_value - cash - sum(position["market_value"] for position in positions), 2)
     currency = "MXN" if "MONEDA NACIONAL" in upper else None
