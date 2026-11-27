@@ -36,7 +36,8 @@ Ask for every missing field in one batch. Use `AskUserQuestion` for the fields w
 | Horizon                 | Months the user wants to invest to reach the target                                  |
 | Target return           | The gain, in percent, the user hopes for over the horizon                            |
 | Risk tolerance          | `low`, `medium` or `high`                                                            |
-| Largest tolerable loss  | The drop, in percent, the user can accept without selling in panic                   |
+| Largest tolerable loss  | The drop the user can accept without selling in panic, in percent or in currency. Convert a currency amount to a percent of the portfolio's value that day, and keep both |
+| Money needed by         | The date the user may need the money, or "not needed within the horizon". Ask whether the money can be lost without hardship |
 | Markets                 | `US`, `MX` (BMV, Fibras), or both                                                    |
 | Holdings                | Each position held now: ticker, quantity, cost per unit. `None` is an answer. Offer [`finance-import-holdings`](../finance-import-holdings/SKILL.md) when the user has a statement |
 
