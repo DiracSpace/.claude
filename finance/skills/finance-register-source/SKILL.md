@@ -15,7 +15,7 @@ End state: `{store}/sources.json` names the issuer's site and each registered do
 
 - **`<ticker>`** — the symbol the research uses, 1 to 12 letters, digits, `.`, `^` or `-`, starting with a letter, digit or `^`. Refuse any other value, because the symbol names a directory. Ask when absent.
 - **`[site]`** — the issuer's own website, an `https://` address, such as its investor relations page. Never a data provider, a news outlet or a broker.
-- **`[file]`** — a PDF, `.txt` or `.md` file the user downloaded from that site. One file for each run. Refuse a path that does not exist. Refuse a file with no text, such as a scan, and ask for the text version.
+- **`[file]`** — a PDF, `.txt`, `.md` or `.csv` file, or an `.xls` file in the XML spreadsheet format that fund sponsors export, which the user downloaded from that site. One file for each run. Refuse a path that does not exist. Refuse a file with no text, such as a scan, and a binary Excel file, and ask for a text version or a CSV export.
 - **`[--kind <kind>]`** — what the document is: `results`, `annual-report`, `filing`, `presentation`, `factsheet`, `prospectus` or `other`. Ask when it is not clear from the file. Applies to `[file]` only.
 - **`[--as-of <date>]`** — the date the document was issued or covers, `YYYY-MM-DD`, from the document itself. Never the download date. Ask when the document does not show one. Applies to `[file]` only.
 

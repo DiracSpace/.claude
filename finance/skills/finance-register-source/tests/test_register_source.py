@@ -275,3 +275,74 @@ def test_a_title_is_trimmed_and_limited(tmp_path: Path, report: Path) -> None:
     assert registry["sources"]["KOFUBL"]["documents"][0]["title"] == "3Q26 results"
 
     assert run(tmp_path, "add", "--ticker", "KOFUBL", "--file", str(report), "--title", "x" * 121) == 2
+
+
+SPREADSHEET = (
+    '\ufeff<?xml version="1.0"?>\n'
+    '<ss:Workbook xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">\n'
+    '<ss:Worksheet ss:Name="Positions &amp; weights"><ss:Table>\n'
+    '<ss:Row><ss:Cell><ss:Data ss:Type="String">Ticker</ss:Data></ss:Cell>'
+    '<ss:Cell><ss:Data ss:Type="String">Weight (%)</ss:Data></ss:Cell></ss:Row>\n'
+    '<ss:Row><ss:Cell><ss:Data ss:Type="String">GMEXICOB</ss:Data></ss:Cell>'
+    '<ss:Cell><ss:Data ss:Type="Number">11.58</ss:Data></ss:Cell></ss:Row>\n'
+    "<ss:Row><ss:Cell/></ss:Row>\n"
+    "</ss:Table></ss:Worksheet>\n"
+    '<ss:Worksheet ss:Name="History"><ss:Table>\n'
+    '<ss:Row><ss:Cell><ss:Data ss:Type="String">25-nov-2026</ss:Data></ss:Cell>'
+    '<ss:Cell><ss:Data ss:Type="Number">71.41</ss:Data></ss:Cell></ss:Row>\n'
+    "</ss:Table></ss:Worksheet></ss:Workbook>\n"
+)
+
+
+def test_registers_a_csv_without_its_byte_order_mark(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    holdings = tmp_path / "holdings.csv"
+    holdings.write_text("\ufeffTicker,Weight (%)\nGMEXICOB,11.58\n", encoding="utf-8")
+    store = tmp_path / "store"
+
+    code = run(store, "add", "--ticker", "NAFTRAC", "--file", str(holdings), "--kind", "factsheet")
+
+    document = output(capsys)["document"]
+    assert code == 0
+    assert (store / document["text_file"]).read_text(encoding="utf-8") == "Ticker,Weight (%)\nGMEXICOB,11.58\n"
+
+
+def test_registers_an_xml_spreadsheet_as_tab_separated_sheets(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fund = tmp_path / "fund.xls"
+    fund.write_text(SPREADSHEET, encoding="utf-8")
+    store = tmp_path / "store"
+
+    code = run(store, "add", "--ticker", "NAFTRAC", "--file", str(fund), "--kind", "factsheet")
+
+    document = output(capsys)["document"]
+    assert code == 0
+    assert (store / document["text_file"]).read_text(encoding="utf-8") == (
+        "## Positions & weights\nTicker\tWeight (%)\nGMEXICOB\t11.58\n\n## History\n25-nov-2026\t71.41"
+    )
+
+
+def test_refuses_a_binary_excel_file(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    fund = tmp_path / "fund.xls"
+    fund.write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 64)
+
+    code = run(tmp_path / "store", "add", "--ticker", "NAFTRAC", "--file", str(fund))
+
+    assert code == 2
+    assert "export it as CSV" in capsys.readouterr().err
+
+
+def test_a_spreadsheet_never_expands_an_entity(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    bomb = SPREADSHEET.replace(
+        '<?xml version="1.0"?>',
+        '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "AAAAAAAAAA"><!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;">]>',
+    ).replace("GMEXICOB", "&b;")
+    fund = tmp_path / "fund.xls"
+    fund.write_text(bomb, encoding="utf-8")
+    store = tmp_path / "store"
+
+    code = run(store, "add", "--ticker", "NAFTRAC", "--file", str(fund))
+
+    document = output(capsys)["document"]
+    assert code == 0
+    assert "&b;" in (store / document["text_file"]).read_text(encoding="utf-8")

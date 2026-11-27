@@ -16,7 +16,9 @@ Run it with `uv run --script register_source.py <command>`; uv installs pypdf.
     list [--ticker KOFUBL]
 
 `add` takes a site, a document or both. One call registers one document. A document is a PDF,
-`.txt` or `.md` file with text in it. A broker statement is refused: it holds account details,
+`.txt`, `.md` or `.csv` file with text in it, or an `.xls` file in the XML spreadsheet format that
+fund sponsors export (a binary Excel file is refused: export it as CSV). A spreadsheet is kept as
+tab-separated rows, one block for each sheet. A broker statement is refused: it holds account details,
 and `finance-import-holdings` reads it.
 
 Output JSON of `add`:
@@ -39,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import html
 import json
 import os
 import re
@@ -51,7 +54,8 @@ from urllib.parse import urlsplit
 
 TICKER = re.compile(r"^[A-Za-z0-9^][A-Za-z0-9.^-]{0,11}$")
 KINDS = ("results", "annual-report", "filing", "presentation", "factsheet", "prospectus", "other")
-TEXT_SUFFIXES = (".txt", ".md")
+TEXT_SUFFIXES = (".txt", ".md", ".csv")
+SPREADSHEET_MARKER = "urn:schemas-microsoft-com:office:spreadsheet"
 MAX_BYTES = 60 * 1024 * 1024
 MAX_URL = 300
 MAX_TITLE = 120
@@ -97,6 +101,24 @@ def parse_as_of(value: str, today: date) -> str:
     return parsed.isoformat()
 
 
+def spreadsheet_text(raw: str, name: str) -> str:
+    """Tab-separated rows of an XML spreadsheet, found with patterns so that no entity is ever expanded."""
+    if SPREADSHEET_MARKER not in raw[:4000]:
+        raise SourceError(f"{name} is not an XML spreadsheet; export it as CSV")
+    blocks = []
+    for sheet in re.finditer(r'<ss:Worksheet ss:Name="([^"]*)">(.*?)</ss:Worksheet>', raw, re.DOTALL):
+        lines = [f"## {html.unescape(sheet.group(1))}"]
+        for row in re.findall(r"<ss:Row[^>]*>(.*?)</ss:Row>", sheet.group(2), re.DOTALL):
+            cells = [
+                html.unescape(re.sub(r"<[^>]+>", "", cell)).strip()
+                for cell in re.findall(r"<ss:Cell[^>]*>(.*?)</ss:Cell>", row, re.DOTALL)
+            ]
+            if any(cells):
+                lines.append("\t".join(cells))
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
 def extract_text(path: Path) -> tuple[str, int | None]:
     suffix = path.suffix.lower()
     if suffix == ".pdf":
@@ -109,8 +131,10 @@ def extract_text(path: Path) -> tuple[str, int | None]:
         except PyPdfError as error:
             raise SourceError(f"{path.name} is not a readable PDF: {error}") from error
     if suffix in TEXT_SUFFIXES:
-        return path.read_text(encoding="utf-8", errors="replace"), None
-    raise SourceError(f"{path.name}: only .pdf, .txt and .md files can be registered")
+        return path.read_text(encoding="utf-8-sig", errors="replace"), None
+    if suffix == ".xls":
+        return spreadsheet_text(path.read_text(encoding="utf-8-sig", errors="replace"), path.name), None
+    raise SourceError(f"{path.name}: only .pdf, .txt, .md, .csv and .xls files can be registered")
 
 
 def read_document(path: Path) -> tuple[str, int | None, str]:
@@ -262,7 +286,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     add.add_argument("--ticker", required=True)
     add.add_argument("--site", help="the official website, an https:// address")
     add.add_argument("--site-label", help="what the site is, such as 'Investor relations'")
-    add.add_argument("--file", type=Path, help="a PDF, .txt or .md file downloaded from the issuer")
+    add.add_argument("--file", type=Path, help="a PDF, .txt, .md, .csv or XML .xls file downloaded from the issuer")
     add.add_argument("--kind", choices=KINDS)
     add.add_argument("--title")
     add.add_argument("--as-of", help="the date the document covers or was issued, YYYY-MM-DD")
