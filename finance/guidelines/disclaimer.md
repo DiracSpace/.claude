@@ -14,3 +14,4 @@ Every report the finance skills write carries the disclaimer below, once, at its
 - Write amounts with their currency.
 - Label every claim about an event fact, reported or alleged, as [`event-risk.md`](./event-risk.md) defines them. Never write that anyone manipulated a market.
 - Say that the model excludes exchange-rate movement whenever an amount or price changes currency.
+- Open every report with "In plain words", explain each term the first time, and give each rule its reason in numbers, as [`plain-language.md`](./plain-language.md) says.

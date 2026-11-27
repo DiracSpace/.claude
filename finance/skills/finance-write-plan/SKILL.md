@@ -7,7 +7,7 @@ This skill turns the projection and the research into a plan the user can act on
 
 End state: `{store}/PLAN.md` holds a plan of about one page, and each move in it traces to a file in the store.
 
-`{store}` and the files in it are defined in [`store.md`](../../guidelines/store.md). Tranches, exit levels and review cadence are in [`objectives.md`](../../guidelines/objectives.md). The closing text and wording rules are in [`disclaimer.md`](../../guidelines/disclaimer.md).
+`{store}` and the files in it are defined in [`store.md`](../../guidelines/store.md). Tranches, exit levels and review cadence are in [`objectives.md`](../../guidelines/objectives.md). The closing text and wording rules are in [`disclaimer.md`](../../guidelines/disclaimer.md). How the plan explains itself to a reader who knows no finance is in [`plain-language.md`](../../guidelines/plain-language.md).
 
 ## Ground rules
 
@@ -17,6 +17,7 @@ End state: `{store}/PLAN.md` holds a plan of about one page, and each move in it
 4. **Follow the language rules in `disclaimer.md`.** The outlook is a model, and the worst case sits beside the best.
 5. **Keep it to one page.** About 40 lines. A longer plan has stopped being brief.
 6. **Never replace a plan unannounced.** Show what the existing `PLAN.md` loses before writing.
+7. **Write for a reader who knows no finance.** The plan opens with "In plain words", explains each term once, and gives every move and every refusal its reason in numbers, as `plain-language.md` says.
 
 ## Execution Steps
 
@@ -39,6 +40,8 @@ For each position in the projection:
 
 Compare with the holdings of record (the journal's Positions table, otherwise the profile). A held position the plan does not include becomes a move to review, never an instruction to sell.
 
+**New money.** When the profile's capital is a monthly amount, decide where it goes: to a position that is within its limit and whose verdict allows it, otherwise nowhere yet. When it goes nowhere, work out each held position's share of the portfolio after 1, 3 and 6 months of that amount going elsewhere, with prices unchanged: the position's amount divided by the portfolio plus the months times the monthly amount. Find the month in which each position that is above its limit first falls within it. Say what kind of candidate to look for, from `objectives.md`'s preferred assets and the markets in the profile, and name [`finance-pick-candidates`](../finance-pick-candidates/SKILL.md) as the skill that finds and researches it.
+
 ### Step 3 — Write the plan
 
 Fill [`PLAN.md`](./PLAN.md):
@@ -46,6 +49,7 @@ Fill [`PLAN.md`](./PLAN.md):
 - **`{objective}`, `{capital}`, `{currency}`, `{horizonMonths}`**: from the profile.
 - **`{days}`, `{correlation}`**: from the projection's assumptions.
 - **`{writtenAt}`**: the UTC time of the run.
+- **In plain words:** written last, once the moves are known.
 - Replace each guidance comment with content and drop an empty section.
 
 Show the plan to the user, and ask whether to write it. Write `{store}/PLAN.md` after the user agrees.

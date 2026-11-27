@@ -60,7 +60,9 @@ uv run --no-project "{path-to-skill}/project_growth.py" --input "{store}/project
 
 ### Step 5 — Relay the result
 
-Report one table per position and one for the portfolio: the 5th, median and 95th percentile value, the probability of a gain and the probability of a loss of 10% or more. State the assumptions that produced them: window, correlation, each return and volatility, and the exclusion of exchange-rate movement when Step 2 named a candidate in another currency.
+Open with three or four sentences in plain words, as [`plain-language.md`](../../guidelines/plain-language.md) says: what the model did, that it is not a prediction of a gain, the bad case in the profile's currency, and that nothing is required.
+
+Then report one table per position and one for the portfolio: the 5th, median and 95th percentile value, the probability of a gain and the probability of a loss of 10% or more. Read the columns once in everyday words: the 5th percentile is the bad case, the median the middle result, the 95th the good case, and a probability counts runs out of 100. State the assumptions that produced them: window, correlation, each return and volatility, and the exclusion of exchange-rate movement when Step 2 named a candidate in another currency.
 
 Name the largest loss the 5th percentile shows. Compare the median with the profile's target, and say when the target lies above the 95th percentile.
 

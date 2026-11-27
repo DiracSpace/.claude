@@ -2,7 +2,9 @@
 
 **Type:** {assetType} | **As of:** {asOf} | **Verdict:** `{verdict}`
 
-<!-- Two sentences: what it is, and why the verdict. -->
+## In plain words
+
+<!-- Three to five sentences, as plain-language.md says: what the company or fund does, what the verdict means for this user (pass, watch or avoid, in everyday words), the main reason with a figure, what would change the verdict, and the biggest risk. Explain any term specific to the asset, such as AFFO or loan-to-value, in one clause where it first appears. -->
 
 ## Checks
 

@@ -63,7 +63,7 @@ Fill [`RESEARCH.md`](./RESEARCH.md):
 - **`{ticker}`, `{name}`, `{assetType}`, `{verdict}`**: from Steps 2 and 4.
 - **`{asOf}`**: the UTC date of the run.
 - **`{price}`, `{currency}`, `{volatility}`, `{annualReturn}`**: the model inputs, each with its basis in the guidance comment's place.
-- Replace every guidance comment with content. Keep the report within 80 lines.
+- Replace every guidance comment with content, writing "In plain words" last and as [`plain-language.md`](../../guidelines/plain-language.md) says. Keep the report within 80 lines.
 
 Write `{store}/research/{TICKER}.md`.
 
