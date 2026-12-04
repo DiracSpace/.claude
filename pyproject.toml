@@ -7,6 +7,7 @@ dependencies = []
 
 [dependency-groups]
 dev = [
+  "httpx>=0.28.1",
   "pypdf>=7.1.1",
   "pytest>=9.0.0",
   "ruff>=0.15.0",
@@ -32,6 +33,7 @@ select = ["E", "F", "I", "N", "UP", "W"]
 
 [tool.ty.environment]
 python-version = "3.14"
+extra-paths = ["finance/scripts", "finance/skills/finance-sync-holdings/scripts"]
 
 [tool.ty.src]
 exclude = ["dotnet"]
