@@ -42,6 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
 import gbm_http  # noqa: E402
 import gbm_session  # noqa: E402
+from gbm_accounts import find_account, number  # noqa: E402
 from gbm_http import Budget, Credentials, GbmClient, GbmError, Ledger, Pacer, RequestCapError, UsageError  # noqa: E402
 from gbm_session import Session, VaultChoice  # noqa: E402
 
@@ -61,17 +62,13 @@ def days_between(first: date, last: date) -> list[date]:
     return [first + timedelta(days=offset) for offset in range((last - first).days + 1)]
 
 
-def _number(value: Any) -> float:
-    return float(value) if isinstance(value, (int, float)) else 0.0
-
-
 def to_order(raw: Mapping[str, Any]) -> dict[str, Any] | None:
     """One filled order, with no account id, or None when the order did not fill."""
     if raw.get("gbmIntProcessStatus") != FILLED:
         return None
     moment: str = str(raw.get("processDate", ""))
-    units: float = _number(raw.get("assignedQuantity"))
-    price: float = _number(raw.get("averagePrice"))
+    units: float = number(raw.get("assignedQuantity"))
+    price: float = number(raw.get("averagePrice"))
     return {
         "id": str(raw.get("sobId", "")),
         "date": moment[:10],
@@ -81,8 +78,8 @@ def to_order(raw: Mapping[str, Any]) -> dict[str, Any] | None:
         "units": units,
         "price": price,
         "amount": round(units * price, 2),
-        "commission": _number(raw.get("commision")),
-        "vat": _number(raw.get("iva")),
+        "commission": number(raw.get("commision")),
+        "vat": number(raw.get("iva")),
         "instrument_type": raw.get("instrumentType"),
     }
 
@@ -109,9 +106,10 @@ class OrderCache:
         entry: dict[str, Any] | None = self.days.get(day.isoformat())
         if entry is None:
             return False
-        if day < today:
-            return True
-        return now - datetime.fromisoformat(entry["read_at"]) < TODAY_TTL
+        read_at: datetime = datetime.fromisoformat(entry["read_at"])
+        if day < today and read_at.astimezone(MEXICO_CITY).date() > day:
+            return True  # read after the day ended, so no order can be missing
+        return now - read_at < TODAY_TTL
 
     def put(self, day: date, orders: list[dict[str, Any]], now: datetime) -> None:
         self.days[day.isoformat()] = {"read_at": now.isoformat(), "orders": orders}
@@ -143,24 +141,6 @@ def resolve_range(since: date | None, until: date | None, cache: OrderCache, tod
     if since > last:
         raise UsageError("--since is after --until")
     return since, last
-
-
-def primary_account(client: GbmClient) -> str:
-    """The id of the `trading` account the orders request answers for. Never printed or saved."""
-    contracts: Any = client.get(gbm_http.CONTRACTS_URL)
-    if not isinstance(contracts, list) or not contracts or "contract_id" not in contracts[0]:
-        raise gbm_http.ServiceError("GBM listed no contract")
-    contract_id: str = str(contracts[0]["contract_id"])
-    client.remember(contract_id)
-    accounts: Any = client.get(f"{gbm_http.API_HOST}/v2/contracts/{contract_id}/accounts")
-    if not isinstance(accounts, list):
-        raise gbm_http.ServiceError("GBM listed no accounts")
-    for account in accounts:
-        if isinstance(account, dict) and account.get("management_type_template") == "trading":
-            legacy: str = str(account.get("legacy_contract_id", ""))
-            client.remember(legacy)
-            return legacy
-    raise gbm_http.ServiceError("the contract has no `trading` account")
 
 
 def read_day(client: GbmClient, account: str, day: date) -> list[dict[str, Any]]:
@@ -198,7 +178,7 @@ def fetch(
     }
     if not stale:
         return result
-    account: str = primary_account(client)
+    account: str = find_account(client, "trading")[0]
     for position, day in enumerate(stale):
         if len(result["read_days"]) >= days_per_run:
             result["pending_days"] = [pending.isoformat() for pending in stale[position:]]

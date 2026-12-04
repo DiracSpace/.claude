@@ -62,7 +62,7 @@ The response groups lines in sections: `mercadosGlobalesSIC`, `mercadoCapitales`
 
 ## Orders
 
-The request takes one day. A `fromDate` and `toDate` are accepted and ignored, so a range is one request per day. The day starts at 06:00 UTC, which is midnight in Mexico City (a fixed UTC-6; Mexico has no daylight saving time since 2022). The response has `ordersList`. Fields the scripts read: `sobId` (the order's id), `issueId`, `bitBuy` (true is a buy), `assignedQuantity`, `averagePrice`, `commision` (sic), `iva`, `processDate`, `gbmIntProcessStatus` (7 is filled, 5 is cancelled) and `instrumentType` (0 Mexican exchange, 2 SIC). Claimed.
+The request takes one day. A `fromDate` and `toDate` are accepted and ignored, so a range is one request per day. The day starts at 06:00 UTC, which is midnight in Mexico City (a fixed UTC-6; Mexico has no daylight saving time since 2022). The response has `ordersList`. Fields the scripts read: `sobId` (the order's id), `issueId`, `bitBuy` (true is a buy), `assignedQuantity`, `averagePrice`, `commision` (sic), `iva`, `processDate`, `gbmIntProcessStatus` (7 is filled, 5 is cancelled) and `instrumentType` (0 Mexican exchange, 2 SIC). Claimed. The time zone of the answer's `processDate` is not known: `diff_holdings.py` reads its date and time as Mexico City time, so check one order against the broker's own screen before trusting the comparison near a journal entry's time.
 
 The scripts keep `sobId` as the order's id and drop `accountId` and every other identifier. The commission's rate is **not** in the response: the scripts compute it as `commision / (assignedQuantity × averagePrice)`.
 

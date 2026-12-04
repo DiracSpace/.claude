@@ -170,6 +170,15 @@ def test_open_vault_on_linux_without_the_tool_gives_no_vault_until_the_user_agre
     assert agreed.vault is not None and agreed.vault.name == "file"
 
 
+def test_open_vault_on_another_system_never_uses_a_plain_file_without_consent(tmp_path: Path) -> None:
+    choice = gbm_session.open_vault(system="Darwin", directory=tmp_path)
+
+    assert choice.vault is None
+    assert choice.secret_tool == "not_applicable"
+    agreed = gbm_session.open_vault(system="Darwin", directory=tmp_path, allow_file=True)
+    assert agreed.vault is not None and agreed.vault.name == "file"
+
+
 def test_open_vault_on_linux_keeps_using_a_file_that_already_exists(tmp_path: Path) -> None:
     FileVault(tmp_path / "gbm-session.json").save(make_session())
 

@@ -38,6 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 
 import gbm_http  # noqa: E402
 import gbm_session  # noqa: E402
+from gbm_accounts import find_account, number  # noqa: E402
 from gbm_http import Budget, Credentials, GbmClient, GbmError, Ledger, Pacer  # noqa: E402
 from gbm_names import split_issue  # noqa: E402
 from gbm_session import Session, VaultChoice  # noqa: E402
@@ -54,26 +55,22 @@ RECONCILIATION_TOLERANCE = 0.01
 SOURCE = "live"
 
 
-def _number(value: Any) -> float:
-    return float(value) if isinstance(value, (int, float)) else 0.0
-
-
 def to_position(raw: Mapping[str, Any], section: str) -> dict[str, Any] | None:
     issue: str = str(raw.get("issueId", "")).strip()
     if not issue or issue.lower() == "subtotal":
         return None
     symbol, series = split_issue(issue)
-    quantity: float = _number(raw.get("quantity"))
-    average: float = _number(raw.get("averagePrice"))
-    total: float = _number(raw.get("averageCost")) or round(quantity * average, 2)
+    quantity: float = number(raw.get("quantity"))
+    average: float = number(raw.get("averagePrice"))
+    total: float = number(raw.get("averageCost")) or round(quantity * average, 2)
     return {
         "symbol": symbol,
         "series": series,
         "quantity": quantity,
         "average_cost": average,
         "total_cost": total,
-        "market_price": _number(raw.get("lastPrice")),
-        "market_value": _number(raw.get("marketValue")),
+        "market_price": number(raw.get("lastPrice")),
+        "market_value": number(raw.get("marketValue")),
         "section": section,
     }
 
@@ -95,15 +92,13 @@ def parse_summary(body: Mapping[str, Any], now: datetime, *, account: str) -> di
     cash_lines: list[Any] = [line for line in body.get("efectivo") or [] if isinstance(line, dict)]
     cash: float = round(
         sum(
-            _number(line.get("marketValue"))
-            for line in cash_lines
-            if str(line.get("issueId", "")).lower() != "subtotal"
+            number(line.get("marketValue")) for line in cash_lines if str(line.get("issueId", "")).lower() != "subtotal"
         ),
         2,
     )
     totals: list[Any] = body.get("totalPortfolioValue") or []
     portfolio_value: float | None = (
-        _number(totals[0].get("marketValue")) if totals and isinstance(totals[0], dict) else None
+        number(totals[0].get("marketValue")) if totals and isinstance(totals[0], dict) else None
     )
     if portfolio_value is None:
         warnings.append("the summary holds no portfolio value")
@@ -125,30 +120,10 @@ def parse_summary(body: Mapping[str, Any], now: datetime, *, account: str) -> di
     }
 
 
-def find_account(client: GbmClient, account: str) -> tuple[str, str | None]:
-    """The id the summary request takes, and the account's UUID when the account is not the default. Never printed."""
-    contracts: Any = client.get(gbm_http.CONTRACTS_URL)
-    if not isinstance(contracts, list) or not contracts or "contract_id" not in contracts[0]:
-        raise gbm_http.ServiceError("GBM listed no contract")
-    contract_id: str = str(contracts[0]["contract_id"])
-    client.remember(contract_id)
-    accounts: Any = client.get(f"{gbm_http.API_HOST}/v2/contracts/{contract_id}/accounts")
-    if not isinstance(accounts, list):
-        raise gbm_http.ServiceError("GBM listed no accounts")
-    for item in accounts:
-        if isinstance(item, dict) and item.get("management_type_template") == ACCOUNT_TEMPLATES[account]:
-            legacy: str = str(item.get("legacy_contract_id", ""))
-            uuid: str = str(item.get("account_id", ""))
-            client.remember(legacy)
-            client.remember(uuid)
-            return legacy, (uuid if account != "trading" else None)
-    raise gbm_http.ServiceError(f"the contract has no `{ACCOUNT_TEMPLATES[account]}` account")
-
-
 def fetch_positions(client: GbmClient, account: str, now: datetime) -> dict[str, Any]:
-    legacy, uuid = find_account(client, account)
+    legacy, uuid = find_account(client, ACCOUNT_TEMPLATES[account])
     request: dict[str, Any] = {"request": legacy}
-    if uuid:
+    if account != "trading":
         request["accountId"] = uuid
     body: Any = client.post(gbm_http.POSITIONS_URL, request)
     if not isinstance(body, dict):

@@ -51,6 +51,8 @@ class FakeGbm:
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         url = str(request.url)
+        if url == gbm_http.REFRESH_URL:  # a run made days later renews the session first
+            return httpx.Response(200, json={"accessToken": "renewed-access-token", "expiresIn": 3600})
         if url == gbm_http.CONTRACTS_URL:
             return httpx.Response(200, json=[{"contract_id": CONTRACT, "legacy_contract_id": "ZZ99XX"}])
         if url.endswith("/accounts"):
@@ -205,6 +207,19 @@ def test_today_is_read_again_only_after_five_minutes(tmp_path: Path) -> None:
     run(tmp_path, fake, "--since", "2026-12-04", "--until", "2026-12-04", now=NOW + timedelta(minutes=6))
 
     assert fake.order_days == ["2026-12-04", "2026-12-04"]
+
+
+def test_a_day_read_while_it_was_today_is_read_again_once_it_is_past(tmp_path: Path) -> None:
+    fake = FakeGbm()
+    run(tmp_path, fake, "--since", "2026-12-04", "--until", "2026-12-04")  # read on the day itself
+    fake.order_days.clear()
+
+    run(tmp_path, fake, "--since", "2026-12-04", "--until", "2026-12-05", now=NOW + timedelta(days=1))
+
+    assert "2026-12-04" in fake.order_days  # orders filled after the first read would be missing otherwise
+    fake.order_days.clear()
+    run(tmp_path, fake, "--since", "2026-12-04", "--until", "2026-12-05", now=NOW + timedelta(days=2))
+    assert "2026-12-04" not in fake.order_days  # read after the day ended, so it is final
 
 
 def test_without_since_the_range_starts_at_the_last_day_read(tmp_path: Path) -> None:

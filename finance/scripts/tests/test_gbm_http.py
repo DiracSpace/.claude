@@ -256,6 +256,31 @@ def test_accounts_url_with_a_uuid_is_allowed(tmp_path: Path) -> None:
         assert client.get(ACCOUNT_URL) == []
 
 
+def test_a_trailing_newline_does_not_pass_the_allowlist(tmp_path: Path) -> None:
+    url = gbm_http.CONTRACTS_URL + chr(10)
+    with make_client(lambda request: httpx.Response(200, json=[]), tmp_path) as client:
+        with pytest.raises(UnsafeRequestError):
+            client.get(url)
+
+
+def test_a_huge_retry_after_blocks_for_at_most_a_day(tmp_path: Path) -> None:
+    ledger = Ledger(path=tmp_path / "usage.json")
+    huge = httpx.Response(429, headers={"Retry-After": "9" * 30})
+
+    with make_client(lambda request: huge, tmp_path, ledger=ledger) as client, pytest.raises(RequestCapError):
+        client.get(gbm_http.CONTRACTS_URL)
+
+    assert ledger.blocked_until is not None
+    assert ledger.blocked_until - gbm_http.utc_now() <= timedelta(hours=24, minutes=1)
+
+
+def test_a_ledger_with_a_timestamp_that_has_no_zone_counts_as_damaged(tmp_path: Path) -> None:
+    path = tmp_path / "usage.json"
+    path.write_text(json.dumps({"requests": ["2026-12-04T14:59:00"], "blocked_until": None}), encoding="utf-8")
+
+    assert Ledger.load(path, NOW).damaged is True
+
+
 def test_post_auth_refuses_other_urls_and_does_not_retry() -> None:
     with pytest.raises(UnsafeRequestError):
         gbm_http.post_auth(gbm_http.CONTRACTS_URL, {}, latitude=1, longitude=1)
