@@ -63,7 +63,7 @@ def choose_vault(choice: VaultChoice, prompts: Prompts, system: str, os_release:
         )
         raise UsageError("secret-tool is missing")
     prompts.say(
-        "`secret-tool` is installed, but no keyring service is running (a server, or WSL).\n"
+        "No system keyring is available here (a server, WSL, or a system without DPAPI or the Secret Service).\n"
         "The session can be kept in a file readable only by you. That file is NOT encrypted."
     )
     if prompts.ask("Type yes to keep it in that file: ").strip().lower() != "yes":
@@ -100,6 +100,8 @@ def run_login(
     if not email:
         raise UsageError("an email is required")
     password: Secret = Secret(prompts.ask_secret("Password (not shown): "))
+    if not password:
+        raise UsageError("a password is required")
     known: tuple[str, ...] = (email.reveal(), password.reveal())
 
     first: dict[str, Any] = gbm_http.post_auth(

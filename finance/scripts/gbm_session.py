@@ -272,15 +272,13 @@ def open_vault(
     runner: Runner = subprocess.run,
     directory: Path | None = None,
 ) -> VaultChoice:
-    """Picks the store. On Linux a missing keyring gives no vault, unless a file exists or `allow_file` is set."""
+    """Picks the store. With no DPAPI or working keyring there is no vault, unless a file exists or `allow_file`."""
     folder: Path = directory or credentials_dir()
     kind: str = system or platform.system()
     file_vault = FileVault(folder / "gbm-session.json")
     if kind == "Windows":
         return VaultChoice(DpapiVault(folder / "gbm-session.bin"), "not_applicable")
-    if kind != "Linux":
-        return VaultChoice(file_vault, "not_applicable")
-    tool: str = probe_secret_tool(which, runner)
+    tool: str = probe_secret_tool(which, runner) if kind == "Linux" else "not_applicable"
     if tool == "ready":
         return VaultChoice(SecretServiceVault(runner), tool)
     if allow_file or file_vault.path.exists():

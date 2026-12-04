@@ -52,18 +52,19 @@ CONTRACTS_URL = f"{API_HOST}/v1/contracts"
 POSITIONS_URL = f"{HOMEBROKER_HOST}/GBMP/api/Portfolio/GetPositionSummary"
 ORDERS_URL = f"{HOMEBROKER_HOST}/GBMP/api/Operation/GetBlotterOrders"
 
-_ACCOUNTS_URL = re.compile(rf"^{re.escape(API_HOST)}/v2/contracts/[0-9a-fA-F-]{{8,64}}/accounts$")
+_ACCOUNTS_URL = re.compile(rf"{re.escape(API_HOST)}/v2/contracts/[0-9a-fA-F-]{{8,64}}/accounts")
 _READ_REQUESTS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("GET", re.compile(rf"^{re.escape(CONTRACTS_URL)}$")),
+    ("GET", re.compile(re.escape(CONTRACTS_URL))),
     ("GET", _ACCOUNTS_URL),
-    ("POST", re.compile(rf"^{re.escape(POSITIONS_URL)}$")),
-    ("POST", re.compile(rf"^{re.escape(ORDERS_URL)}$")),
+    ("POST", re.compile(re.escape(POSITIONS_URL))),
+    ("POST", re.compile(re.escape(ORDERS_URL))),
 )
 _AUTH_REQUESTS: frozenset[str] = frozenset({LOGIN_URL, CHALLENGE_URL, REFRESH_URL})
 
 TIMEOUT = httpx.Timeout(15.0, connect=10.0)
 _ATTEMPTS = 2
 _BLOCK_DEFAULT = timedelta(minutes=15)
+_BLOCK_MAX = timedelta(hours=24)
 _LEDGER_KEEP = timedelta(hours=26)
 _DAMAGED_LEDGER_SCALE = 0.25
 _BODY_LIMIT = 300
@@ -234,10 +235,11 @@ class Ledger:
             stamps: list[datetime] = [datetime.fromisoformat(item) for item in raw["requests"]]
             blocked: str | None = raw.get("blocked_until")
             until: datetime | None = datetime.fromisoformat(blocked) if blocked else None
+            kept: list[datetime] = [stamp for stamp in stamps if now - stamp < _LEDGER_KEEP]
         except OSError, ValueError, KeyError, TypeError:
             logger.warning("The request ledger is damaged, so past usage is unknown.")
             return cls(path=path, damaged=True)
-        return cls(path=path, requests=[stamp for stamp in stamps if now - stamp < _LEDGER_KEEP], blocked_until=until)
+        return cls(path=path, requests=kept, blocked_until=until)
 
     def refusal(self, now: datetime, budget: Budget) -> RequestCapError | None:
         """The error for a request that would pass a budget or arrive while the service asked us to wait."""
@@ -328,6 +330,7 @@ def _failure(response: httpx.Response, known: tuple[str, ...]) -> GbmError | Non
     if status == 429:
         wait: str | None = response.headers.get("Retry-After")
         seconds: float = float(wait) if wait and wait.replace(".", "", 1).isdigit() else _BLOCK_DEFAULT.total_seconds()
+        seconds = min(seconds, _BLOCK_MAX.total_seconds())  # a huge Retry-After must not block the ledger for years
         return RequestCapError("GBM answered HTTP 429, too many requests", utc_now() + timedelta(seconds=seconds))
     return ServiceError(f"the service failed (HTTP {status}): {detail}")
 
@@ -396,7 +399,7 @@ class GbmClient:
         return self._send("POST", url, body)
 
     def _send(self, method: str, url: str, body: dict[str, Any] | None) -> Any:
-        if not any(method == allowed and pattern.match(url) for allowed, pattern in _READ_REQUESTS):
+        if not any(method == allowed and pattern.fullmatch(url) for allowed, pattern in _READ_REQUESTS):
             raise UnsafeRequestError(f"{method} request outside the allowlist")
         headers: dict[str, str] = _device_headers(self._credentials.latitude, self._credentials.longitude)
         headers["Authorization"] = f"Bearer {self._credentials.access_token.reveal()}"
