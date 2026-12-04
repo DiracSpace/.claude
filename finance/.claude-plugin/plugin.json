@@ -1,0 +1,8 @@
+{
+  "name": "finance",
+  "description": "Portfolio review loop: define a goal, pick candidates, research them, project 3-month outcomes, write the plan and keep a journal.",
+  "version": "0.1.0",
+  "author": {
+    "name": "DiracSpace"
+  }
+}

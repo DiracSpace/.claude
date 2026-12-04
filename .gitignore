@@ -221,3 +221,55 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Claude Code runtime state: this repository is ~/.claude, so only config is tracked
+/backups
+/cache
+/daemon
+/debug
+/downloads
+/feedback
+/file-history
+/hooks
+/ide
+/jobs
+/memory
+/paste-cache
+/plans
+/plugins
+/projects
+/session-env
+/sessions
+/shell-snapshots
+/skills/.trash
+/state
+/statsig
+/tasks
+/telemetry
+/temp
+/todos
+.credentials.json
+.last-cleanup
+.last-update-result.json
+daemon.log
+gh-pr-status-cache.json
+history.jsonl
+mcp-needs-auth-cache.json
+policy-limits.json
+policy-limits.json.stamp.json
+policy-limits.json.signature-iat.json
+policy-limits.json.signature.json
+remote-settings.json
+remote-settings.json.signature-iat.json
+remote-settings.json.signature.json
+remote-settings.json.synced-at
+settings.json
+settings.local.json
+stats-cache.json
+
+# Visual Studio Open Folder state
+.vs/
+
+# Git worktrees
+/.claude/worktrees/
+/.worktrees/

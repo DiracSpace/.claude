@@ -1,0 +1,51 @@
+# Team analysis baseline - org-wide rule opt-outs.
+#
+# Every line below is copied verbatim into the managed .editorconfig region of every
+# service this skill configures, at EVERY level (minimum, recommended, strict). It lands
+# after the level's own rules, so it overrides them; a service's own keys still sit below
+# the managed region and override these in turn.
+#
+# To change the team philosophy: edit this file, then re-run apply-analysis.py against each
+# affected service. The scan reports the drift and apply rewrites the region; a service
+# already at the new baseline is an unchanged no-op.
+#
+# Format: ordinary .editorconfig - section headers, comments, and `key = value` lines only.
+# Do NOT declare `root` here (the managed region owns it) and do not start a line with a
+# BEGIN/END managed-region marker comment (it would truncate the region). apply-analysis.py
+# refuses to run on a malformed baseline rather than writing a broken .editorconfig.
+#
+# Each opt-out gets a comment saying WHY, so the next person can tell a team decision from
+# a forgotten workaround. Put that comment BELOW the section header: this header block is
+# maintainer documentation and is not copied into services, while everything from the first
+# section header onward is.
+
+[*.cs]
+
+# CA1848: Use the LoggerMessage delegates.
+# Team decision: readability wins over logging micro-performance. The LoggerMessage
+# source-generator ceremony (a partial class and a declared delegate per message) costs far
+# more in reading and maintenance than the allocations it saves in services that are not
+# log-throughput bound.
+# https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca1848
+dotnet_diagnostic.CA1848.severity = none
+
+# CA1707: Identifiers should not contain underscores.
+# Team decision: the rule fires on every symbol kind, but the team only cares about type
+# names - test methods use underscores deliberately (Test_001 with an xUnit DisplayName, or
+# the Art of Unit Testing UnitOfWork_StateUnderTest_ExpectedBehavior), and Durable Functions
+# activity classes carry them because the class name is the persisted activity name.
+# CA1707 cannot be scoped to a symbol kind in .editorconfig, and carving out the exceptions
+# rule-by-rule costs more than it returns, so the rule is simply off - underscored identifiers
+# are not remediated at all.
+# https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca1707
+dotnet_diagnostic.CA1707.severity = none
+
+# CA1716: Identifiers should not match keywords.
+# Team decision: the rule flags namespaces and members named after a keyword in another .NET
+# language. Two reserved words matter here: Namespace, a real Ed-Fi term (an Ed-Fi Namespace
+# identifies the organization that owns a resource), and Global, which names the top setting
+# scope in services such as DiracSpace.Services.Settings (a namespace ending in .Global). Both are
+# ubiquitous-language terms, and renaming them would break that language for a Visual Basic
+# consumer the team does not have.
+# https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca1716
+dotnet_diagnostic.CA1716.severity = none
