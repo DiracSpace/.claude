@@ -11,13 +11,14 @@ Where the finance skills keep the user's data. The store is `~/.finance/`, outsi
 ├─ projection.json           the projection's result
 ├─ PLAN.md                   the brief plan
 ├─ rates.json                latest official rates, with their source
+├─ orders.json               the filled broker orders of a date range, with commission and VAT
 ├─ events.json               public context on world events: news coverage and aircraft counts
 ├─ sources.json              each ticker's official website and the documents registered from it
 ├─ sources/{TICKER}/{id}.txt the text of one registered document
 ├─ NEXT.md                   where the guidance has the user: the step, the road, what was done
 ├─ journal/{timestamp}.md    one immutable entry per checkpoint
-├─ .credentials/             tokens the user makes by hand, such as banxico.token
-└─ .cache/                   what a script keeps between runs: banxico-usage.json (request ledger), banxico-series.json (latest values), gdelt-news.json, adsb-military.json and aircraft-history.json (world events)
+├─ .credentials/             tokens: banxico.token the user makes by hand; gbm-session.json or gbm-session.bin a login script writes
+└─ .cache/                   what a script keeps between runs: banxico-usage.json (request ledger), banxico-series.json (latest values), gbm-usage.json (request ledger), gbm-orders.json (past days of orders), live-positions.json (the last read of the account), gdelt-news.json, adsb-military.json and aircraft-history.json (world events)
 ```
 
 There is one portfolio. A second portfolio is a second store, and no skill creates one.
@@ -33,11 +34,12 @@ There is one portfolio. A second portfolio is a second store, and no skill creat
 | `PLAN.md`               | [`finance-write-plan`](../skills/finance-write-plan/SKILL.md)                           |
 | `journal/`              | [`finance-checkpoint`](../skills/finance-checkpoint/SKILL.md)                           |
 | `rates.json`            | [`finance-fetch-rates`](../skills/finance-fetch-rates/SKILL.md)                         |
+| `orders.json`           | [`finance-fetch-orders`](../skills/finance-fetch-orders/SKILL.md)                       |
 | `events.json`           | [`finance-scan-events`](../skills/finance-scan-events/SKILL.md)                         |
 | `sources.json`, `sources/` | [`finance-register-source`](../skills/finance-register-source/SKILL.md)              |
 | `NEXT.md`               | [`finance-next-step`](../skills/finance-next-step/SKILL.md)                             |
 
-A token in `.credentials/` is made by the user, and no skill writes, prints or asks for it.
+A token in `.credentials/` is made by the user, and no skill writes, prints or asks for it. The one exception is the GBM+ session: `gbm_login.py`, which only the user runs, and `gbm_session.py refresh` write it, and nothing prints it. `finance-sync-holdings` writes `.cache/live-positions.json`, and nothing else, unless the user confirms `--apply`.
 
 A skill writes only its own file. A skill that finds a file it needs missing names the skill that writes it and stops.
 

@@ -45,6 +45,8 @@ It prints JSON with the statement date, `age_days`, currency, positions, cash an
 - **Exit 0, `reconciles` false, or `warnings` present:** report each warning. A section the script does not parse, such as debt or a fund, is missing from the positions; ask the user for it, and never estimate it.
 - **Exit 2:** relay the message. The file is not a readable GBM statement; read it by hand as below, or ask for the PDF.
 
+**A live positions file** (`source` is `live`), written by [`finance-sync-holdings`](../finance-sync-holdings/SKILL.md), already holds the positions, cash and `fetched_at`. Take them as given, report each warning, and continue to Step 3. Its `age_days` is 0, so Step 4 is skipped. Use `fetched_at` where this skill says the statement date, and name the file in the note of Step 6.
+
 **Any other file** is read by hand. Read `<file>`, in page ranges for a PDF. Find:
 
 - the institution and the statement date;
