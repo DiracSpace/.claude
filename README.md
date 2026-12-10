@@ -2,6 +2,86 @@
 
 Personal Claude Code configuration: skills, rules and the Python scripts behind them.
 
+## Architecture rules and docs
+
+These teach Claude how I work, so it stops mixing up worlds, components and words:
+
+- **Which world it's in:** work (EdWire), startup (Constelutions) or personal.
+- **Which component a file belongs to.** An HttpAggregator is not the gRPC Service behind it, even when both handle the same operation.
+- **How to investigate.** Current code and configuration first, git history last.
+- **Which words mean what.** Claude asks when I use an ambiguous term, and tells me the canonical one.
+
+This repository is public, so these files hold patterns and folder names only. Detailed and sensitive notes live in my private `Personal-Vault`.
+
+| Path | What | Synced by claude-sync? |
+| --- | --- | --- |
+| `rules/` | Short instructions loaded in every session (table below) | Yes, to `~/.claude/rules/external/diracspace/` |
+| `docs/<world>/architecture/` | Architecture overviews and glossaries, read on demand | Mirrored to `~/.claude/external/DiracSpace/.claude/docs/` |
+| `agents/` | Subagent definitions with "use when" triggers | No. Copy them to `~/.claude/agents/` by hand. |
+
+| Rule | Teaches |
+| --- | --- |
+| `workspaces.md` | Folder or git remote → world; ask when unclear; where the docs and private notes are |
+| `how-to-investigate.md` | World → component → code → configuration → data → git history last |
+| `git-investigation.md` | Scoped history searches, only after current behavior is known |
+| `terminology.md` | Ask on ambiguous terms, restate loose ones, propose new glossary entries |
+| `delegation.md` | Which subagent and model to use, so reading stays cheap |
+| `edwire/components.md` | Application vs HttpAggregator vs gRPC Service vs Package vs Job vs Infra |
+
+They reach `~/.claude` through `claude-sync`, a small CLI kept in my Personal-Vault under `Scripts/claude_sync`:
+
+```powershell
+claude-sync add https://github.com/DiracSpace/.claude --name diracspace   # first time
+claude-sync update diracspace                                           # after pushing changes
+Copy-Item .\agents\*.md $HOME\.claude\agents\                            # agents are not synced
+```
+
+Rules load when a session starts. Start a new session, then run `/memory` to see the loaded rule files.
+
+**Public-safety rule for `rules/` and `docs/`.** Allowed:
+
+- component kinds and patterns;
+- repository and folder names;
+- where to look.
+
+Never allowed:
+
+- hostnames, URLs of deployed environments, environment values;
+- secret names or values, tenant ids;
+- customer or district names;
+- known security gaps or ways around a security control.
+
+Put those in `Personal-Vault/EdWire/Architecture/`.
+
+## Workspace clone
+
+`scripts/clone-workspace.ps1` (PowerShell 7) and `scripts/clone-workspace.sh` (bash 4.3+) clone everything into one folder per world, in this order:
+
+1. **Personal-Vault**, always first, to `<root>/Personal-Vault`.
+2. **The three lists**, cloned in parallel:
+
+   | List | Folder |
+   | --- | --- |
+   | `[work]` | `<root>/edwire/` |
+   | `[startup]` | `<root>/constelutions/` |
+   | `[personal]` | `<root>/personal/` |
+
+`<root>` defaults to `~/Documents`.
+
+```powershell
+./scripts/clone-workspace.ps1 -WhatIf     # preview
+./scripts/clone-workspace.ps1             # clone; existing folders are skipped
+```
+
+```bash
+./scripts/clone-workspace.sh --dry-run
+./scripts/clone-workspace.sh --jobs 4
+```
+
+- **Lists.** The lists are read from `Personal-Vault/Workspace/repos.txt`, which stays private. `scripts/repos.example.txt` shows the format.
+- **SSH.** Each URL's SSH host alias picks the GitHub account, and the keys come from the Bitwarden SSH agent. On Windows, git must use Windows OpenSSH, and the script warns if it doesn't.
+- **`.worktreeinclude`.** Each fresh clone without one gets the matching template from `scripts/worktreeinclude/`, hidden through `.git/info/exclude` so it is never committed.
+
 ## Setup
 
 Requires [uv](https://docs.astral.sh/uv/getting-started/installation/). uv installs the Python version pinned in `.python-version` on demand.
