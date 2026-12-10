@@ -1,0 +1,19 @@
+# Copied into every new worktree of this repo when the file exists and git ignores it.
+# Installed by clone-workspace; hidden through .git/info/exclude, so it is never committed.
+
+# Local Claude Code settings and notes
+.claude/settings.local.json
+CLAUDE.local.md
+
+# Local environment files
+.env
+.env.local
+.env.*.local
+
+# .NET local settings
+appsettings.Local.json
+appsettings.Development.json
+launchSettings.json
+
+# Frontend local settings
+.npmrc

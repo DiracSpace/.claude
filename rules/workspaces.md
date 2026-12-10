@@ -1,0 +1,28 @@
+# Workspaces
+
+The user works in three separate worlds. Before investigating code, work out which one the current task belongs to, because each has its own architecture docs and vocabulary.
+
+| World | Folder | Git remote owner | GitHub account / SSH alias | Docs |
+| --- | --- | --- | --- | --- |
+| **Work** (EdWire / EdGraph) | `Documents/edwire/` | EdGraph-Private, EdGraph-OSS, EdWire, the EdWire Azure DevOps organization | `edg-jayson` / `github-edwire` | `docs/edwire/` |
+| **Startup** (Constelutions, extra income) | `Documents/constelutions/` | Constelutions | `github-diracspace` | `docs/constelutions/` |
+| **Personal** | `Documents/personal/` | DiracSpace | `diracspace` / `github-diracspace` | `docs/personal/` |
+| **Vault** (private notes, scripts, hours) | `Documents/Personal-Vault/` | DiracSpace/Personal-Vault | `github-diracspace` | — |
+
+Older clones may still sit directly under `Documents/`, `Documents/projects/` or `Documents/edwire-backup/`. Judge those by their remote, not their folder.
+
+## How to decide
+
+1. **Folder.** If the working directory is under one of the folders above, that is the world.
+2. **Remote owner.** Otherwise run `git remote get-url origin` and match the owner column. The SSH alias alone is not enough: Constelutions repos also push through `github-diracspace`.
+3. **Ask.** If neither settles it, or the task spans worlds, ask with AskUserQuestion. Never borrow one world's architecture or vocabulary to explain another.
+
+## Where the docs are
+
+`docs/<world>/architecture/` in this config repo. After `claude-sync` they are mirrored, not auto-loaded, at:
+
+- `~/.claude/external/DiracSpace/.claude/docs/<world>/architecture/`
+
+Open `overview.md` and `ubiquitous-language.md` for the world before answering architecture questions. Read the other files there when the task touches their topic.
+
+**Private detail** (file paths, per-service specifics, names that must not be public) lives in `~/Documents/Personal-Vault/EdWire/Architecture/`. Read it when it exists. Never copy its contents into a public repository, a commit message or a pull request.

@@ -1,0 +1,15 @@
+# Format example for clone-workspace.ps1 / clone-workspace.sh.
+# The real list lives in Personal-Vault/Workspace/repos.txt (private), not in this public repository.
+#
+# One repository per line under a [section]. The SSH host alias in the URL picks the GitHub account.
+# Optional second column: folder name to clone into (defaults to the repository name).
+
+[work]
+git@github-edwire:ExampleOrg/example-service.git
+
+[startup]
+git@github-diracspace:ExampleStartup/example-site.git
+
+[personal]
+git@github-diracspace:ExampleUser/.claude.git  dotclaude   # avoid a ".claude" folder: it would load as parent config
+git@github-diracspace:ExampleUser/example-app.git
