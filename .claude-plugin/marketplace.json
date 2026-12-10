@@ -1,0 +1,25 @@
+{
+  "name": "diracspace",
+  "description": "Personal plugins.",
+  "owner": {
+    "name": "DiracSpace"
+  },
+  "plugins": [
+    {
+      "name": "dotnet",
+      "source": "./dotnet",
+      "description": ".NET development utilities: Central Package Management and analyzer setup and fixes.",
+      "author": {
+        "name": "DiracSpace"
+      }
+    },
+    {
+      "name": "finance",
+      "source": "./finance",
+      "description": "Portfolio review loop: define a goal, pick candidates, research them, project 3-month outcomes, write the plan and keep a journal.",
+      "author": {
+        "name": "DiracSpace"
+      }
+    }
+  ]
+}

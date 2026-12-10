@@ -1,0 +1,37 @@
+[project]
+name = "claude-config"
+version = "0.1.0"
+description = "Personal Claude Code configuration: skills, rules and the Python scripts behind them."
+requires-python = ">=3.14"
+dependencies = []
+
+[dependency-groups]
+dev = [
+  "pypdf>=7.1.1",
+  "pytest>=9.0.0",
+  "ruff>=0.15.0",
+  "ty>=0.0.1",
+]
+
+[tool.uv]
+package = false
+exclude-newer = "7 days"
+
+[tool.pytest.ini_options]
+testpaths = ["dotnet", "finance", ".claude/skills"]
+addopts = "-p no:cacheprovider"
+
+[tool.ruff]
+line-length = 120
+target-version = "py314"
+# dotnet/ is synced from upstream by the skills-update skill; local edits would be overwritten.
+extend-exclude = ["dotnet"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "UP", "W"]
+
+[tool.ty.environment]
+python-version = "3.14"
+
+[tool.ty.src]
+exclude = ["dotnet"]

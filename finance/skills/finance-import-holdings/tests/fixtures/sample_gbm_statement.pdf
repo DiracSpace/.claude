@@ -1,0 +1,127 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 984 >>
+stream
+BT
+/F1 8 Tf
+11 TL
+30 760 Td
+(CALLE EJEMPLO 100) Tj
+T*
+(COL. Centro Ejecutivo: Alex Sample) Tj
+T*
+(CIUDAD EJEMPLO, Estado, Mexico) Tj
+T*
+(RESUMEN DEL PORTAFOLIO) Tj
+T*
+( SALDO SALDO % DE) Tj
+T*
+(PORTAFOLIO AL 31-JUL-26 AL 31-AGO-26  PORTAFOLIO MOVIMIENTOS DEL 1 AL 31 DE AGOSTO DE 2026) Tj
+T*
+(DEUDA  0.00  0.00  0.00 ENTRADAS DE EFECTIVO  500.00) Tj
+T*
+(RENTA VARIABLE  2,000.00  2,540.00  96.01 SALIDAS DE EFECTIVO  0.00) Tj
+T*
+(VALORES EN CORTO / PRÉSTAMO DE VALORES  0.00  0.00  0.00 SUBTOTAL EFECTIVO  500.00) Tj
+T*
+(FONDO DE FONDOS  0.00  0.00  0.00 DEPOSITO DE VALORES  0.00) Tj
+T*
+(EFECTIVO  10.00  105.50  3.99 COMISIONES  1.00) Tj
+T*
+(EFECTIVO MARGEN INICIAL Y VARIACION  0.00  0.00  0.00) Tj
+T*
+(VALOR DEL PORTAFOLIO ¹  2,010.00  2,645.50  100.00 SALDO NETO DE MOVIMIENTOS  499.00) Tj
+T*
+(VALOR TOTAL DE LAS GARANTIAS  0.00  0.00) Tj
+T*
+( JANE DOE Contrato:  ABC12345  RFC: XAXX010101000) Tj
+T*
+(Periodo:) Tj
+T*
+( DEL 1 AL 31 DE AGOSTO DE 2026) Tj
+T*
+(Hoja: 1 de 2) Tj
+T*
+ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 1238 >>
+stream
+BT
+/F1 8 Tf
+11 TL
+30 760 Td
+(DESGLOSE DEL PORTAFOLIO) Tj
+T*
+(RENTA VARIABLE) Tj
+T*
+(ACCIONES DEL SIC) Tj
+T*
+(EMISORA NO. TÍTULOS MES ANTERIOR NO. TÍTULOS MES ACTUAL COSTO PROMEDIO COSTO TOTAL) Tj
+T*
+( VOO *  0  3  0  400.000000  1,200.00  440.000000  430.000000  1,320.00  120.00  49.89) Tj
+T*
+( AAPL *  1  2  0  550.000000  1,100.00  610.000000  600.000000  1,220.00  120.00  46.11) Tj
+T*
+( Total: ACCIONES DEL SIC  2,540.00  240.00  96.00) Tj
+T*
+( TOTAL: RENTA VARIABLE  2,540.00  240.00  96.00) Tj
+T*
+(EFECTIVO VALOR % DE CART.) Tj
+T*
+(EFECTIVO MISMO DIA  105.50  3.99) Tj
+T*
+(TOTAL EN EFECTIVO  105.50  3.99) Tj
+T*
+(DESGLOSE DE MOVIMIENTOS) Tj
+T*
+( 03/03 ######### DEPOSITO DE EFECTIVO Efec * 0 0.000000 0.00 0.00 0.00 500.00 510.00) Tj
+T*
+( 04/04 ######### Compra en Reporto BI 270107 143 9.780484 0.10 1 0.00 0.00 0.00 498.61 11.39) Tj
+T*
+( 05/05 ######### Vencimiento de Reporto BI 270107 143 9.780511 0.10 1 0.00 0.00 0.00 498.61 510.00) Tj
+T*
+(Detalle de Depósitos Liquidados por SPEI) Tj
+T*
+( BANCO EJEMPLO  03-08-2026 10:00:00  012345678901234567  500.00  JANE DOE) Tj
+T*
+(Todos los importes y cálculos están expresados en Moneda Nacional) Tj
+T*
+( JANE DOE Contrato:  ABC12345  RFC: XAXX010101000) Tj
+T*
+(Hoja: 2 de 2) Tj
+T*
+ET
+endstream
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000218 00000 n 
+0000000344 00000 n 
+0000001379 00000 n 
+0000001505 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R >>
+startxref
+2795
+%%EOF
