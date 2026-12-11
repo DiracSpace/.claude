@@ -122,7 +122,7 @@ Dependencies resolve to releases at least seven days old (`exclude-newer` in `py
 
 Lockfiles: `pnpm-lock.yaml`, `uv.lock`, `pubspec.lock`, `packages.lock.json`, `obj/project.assets.json`. The policy and the packages you trust (your own, a private feed) live in `~/.package-guard/config.json`; see `scripts/store.py`. Malware is never bypassable.
 
-`settings.json` is not synced, so register the hook once per machine. The `safe-install` skill's Step 0 has the snippet.
+`settings.json` is never committed: Claude Code writes to it, and it holds machine paths and plugin names. Each machine runs `package_guard.py setup` once. It registers the hook (keeping the rest of the file) and sets pnpm's own `minimumReleaseAge` from the same cooldown. Commands that restore packages as a side effect (`uv run`, `dotnet build`, `flutter run`...) get a malware-only check.
 
 ## Plugins
 

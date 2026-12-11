@@ -276,3 +276,16 @@ def test_main_trust_adds_and_replaces_an_entry(tmp_path, capsys):
 def test_invalid_config_is_refused(raw, message):
     with pytest.raises(ConfigError, match=message):
         parse_config(raw)
+
+
+def test_malware_only_ignores_cves_age_and_source(store):
+    forked = Package(NPM, "forked", "https://example.test/forked.tgz", registry=False)
+    opener = router([affected(LODASH, "CVE-HIGH", "critical")])
+
+    verdict, code = package_guard.run_check(
+        [LODASH, forked], "k", "t", store=store, opener=opener, sleep=no_sleep, now=NOW, malware_only=True
+    )
+
+    assert code == package_guard.EXIT_PASSED
+    assert verdict.to_json()["vulnerabilities"] == [] and verdict.unverifiable == []
+    assert not [url for url in opener.urls() if "registry.npmjs.org" in url]

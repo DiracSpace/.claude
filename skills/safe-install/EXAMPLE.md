@@ -63,4 +63,5 @@ uv run --script $HOME/.claude/skills/safe-install/scripts/package_guard.py trust
 | `uvx ruff check` | Denied: pin it, e.g. `uvx ruff@0.6.0 check` |
 | `dart pub add http` | Runs, then `pubspec.lock` is checked; a block means reverting before any build |
 | `dotnet restore` | Runs, then every `obj/project.assets.json` is checked |
+| `uv run pytest`, `dotnet test` | Malware-only check of the lockfile, at most once a day; CVEs and too-new versions don't stop them |
 | `Install-Module Pester` | Denied: add `-RequiredVersion 5.6.1`; that version's age is then checked |

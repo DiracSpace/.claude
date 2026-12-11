@@ -35,6 +35,12 @@ Resolve without installing, check, then install from the frozen lockfile:
 
 When the checker exits 3 (no advisory database reachable), install nothing and tell the user. They may install by hand, outside Claude.
 
-## Not gated by the hook
+## Commands that restore packages as a side effect
 
-`uv run`, `dotnet build`, `dotnet test`, `dotnet run` and `flutter run` restore packages implicitly. Run them only in a project whose lockfile passed the check. uv's `exclude-newer` setting and pnpm's `minimumReleaseAge` add the same cooldown inside the tools themselves.
+`uv run`, `dotnet build/test/run/publish/pack`, `dart run/test/compile` and `flutter run/test/build` restore packages implicitly. The hook gives them a **malware-only** check of their lockfile, at most once a day per lockfile. A CVE or a too-new version never stops them, but malware does. Without a lockfile, `dotnet` and `dart` are told to restore first (`dotnet restore`, `dart pub get`), which runs the full check.
+
+uv's `exclude-newer` setting and pnpm's `minimumReleaseAge` add the cooldown inside the tools themselves.
+
+## Setting up a machine
+
+`guard setup`, once per machine. It registers the hook in `~/.claude/settings.json`, which is never committed, and leaves everything else in that file alone. It also sets pnpm's global `minimumReleaseAge` from `minimum_release_age_days`, and `minimumReleaseAgeExclude` from the trusted npm entries. Run it again after moving this repository, or after trusting an npm package.

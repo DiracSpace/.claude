@@ -24,6 +24,7 @@ ALLOW = ("allow", False, ())
 RESOLVE = ("allow", True, ())
 LOCKFILE = ("lockfile", False, ())
 DENY = ("deny", False, ())
+MALWARE = ("malware", False, ())
 
 
 @pytest.mark.parametrize(
@@ -54,7 +55,9 @@ DENY = ("deny", False, ())
         ("uv add httpx", [DENY]),
         ("uv sync", [DENY]),
         ("uv sync --locked", [LOCKFILE]),
-        ("uv run pytest", [ALLOW]),
+        ("uv run pytest", [MALWARE]),
+        ("uv run --no-project tool.py", [ALLOW]),
+        ("uv run --script tool.py", [ALLOW]),
         ("uv run --script ~/.claude/skills/safe-install/scripts/package_guard.py check uv.lock", []),
         ("uv pip install requests", [DENY]),
         ("uv pip install requests==2.32.3", [("packages", False, ("PyPI:requests@2.32.3",))]),
@@ -73,7 +76,11 @@ DENY = ("deny", False, ())
         ("dotnet restore", [RESOLVE]),
         ("dotnet add package Serilog", [RESOLVE]),
         ("dotnet add src/Api.csproj package Serilog", [RESOLVE]),
-        ("dotnet build", [ALLOW]),
+        ("dotnet build", [MALWARE]),
+        ("dotnet test --no-build", [MALWARE]),
+        ("dotnet --info", [ALLOW]),
+        ("flutter run", [MALWARE]),
+        ("dart compile exe bin/main.dart", [MALWARE]),
         ("dotnet tool install -g dotnet-ef", [DENY]),
         ("dotnet tool install -g dotnet-ef --version 8.0.4", [("packages", False, ("NuGet:dotnet-ef@8.0.4",))]),
         ("cd web && pnpm add zod && pnpm install --frozen-lockfile", [DENY, LOCKFILE]),
@@ -297,3 +304,66 @@ def test_main_ignores_input_that_is_not_json(tmp_path):
 
     assert install_gate.main(io.StringIO("not json"), stdout, Store(tmp_path), Router({}), no_sleep, NOW) == 0
     assert stdout.getvalue() == ""
+
+
+def malware_router(findings: list[dict]) -> Router:
+    return Router({"cve.now": {"affected": findings, "checked": 1}})
+
+
+def test_implicit_restore_blocks_on_malware_only(tmp_path):
+    place_lockfile(tmp_path, "uv.lock", "uv.lock")
+    cve = {
+        "id": "CVE-1",
+        "rating": "critical",
+        "package": {"ecosystem": "pypi", "name": "requests", "version": "2.32.3"},
+    }
+    mal = cve | {"id": "MAL-1", "malicious": True}
+
+    with_cve = install_gate.pre_tool_use(
+        "uv run pytest", tmp_path, checker(tmp_path, malware_router([cve])), powershell=False
+    )
+    with_malware = install_gate.pre_tool_use(
+        "uv run pytest", tmp_path, checker(tmp_path / "other", malware_router([mal])), powershell=False
+    )
+
+    assert with_cve is None
+    assert with_malware is not None and "MALWARE PyPI:requests@2.32.3" in with_malware
+
+
+def test_implicit_restore_trusts_a_fresh_full_stamp(tmp_path):
+    lockfile = place_lockfile(tmp_path, "uv.lock", "uv.lock")
+    store = Store(tmp_path / "home")
+    store.write_stamp(lockfile_stamp_key(lockfile), NOW, "x")
+    opener = Router({})
+
+    reason = install_gate.pre_tool_use(
+        "uv run pytest", tmp_path, install_gate.Checker(store, opener, no_sleep, NOW), powershell=False
+    )
+
+    assert reason is None
+    assert opener.requests == []
+
+
+def test_implicit_restore_checks_every_project_in_one_scan(tmp_path):
+    place_lockfile(tmp_path, "project.assets.json", "src/Api/obj/project.assets.json")
+    place_lockfile(tmp_path, "packages.lock.json", "src/Core/packages.lock.json")
+    (tmp_path / "node_modules" / "x").mkdir(parents=True)
+    place_lockfile(tmp_path, "packages.lock.json", "node_modules/x/packages.lock.json")
+    opener = malware_router([])
+
+    reason = install_gate.pre_tool_use("dotnet build", tmp_path, checker(tmp_path, opener), powershell=False)
+
+    assert reason is None
+    assert len(opener.bodies("cve.now")) == 1
+    assert len(opener.bodies("cve.now")[0]["packages"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("command", "allowed"), [("dotnet build", False), ("flutter run", False), ("uv run pytest", True)]
+)
+def test_implicit_restore_without_a_lockfile(tmp_path, command, allowed):
+    reason = install_gate.pre_tool_use(command, tmp_path, checker(tmp_path, Router({})), powershell=False)
+
+    assert (reason is None) == allowed
+    if not allowed:
+        assert reason is not None and "first" in reason

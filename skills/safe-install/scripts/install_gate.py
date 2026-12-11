@@ -24,14 +24,18 @@ lockfile. Before a command runs (PreToolUse):
 After a resolve-only command (PostToolUse) the hook checks the lockfile it produced and
 tells Claude the verdict, so a blocked package is reported before anything is installed.
 
-`uv run`, `dotnet build/test/run` and `flutter run` also restore packages and are not
-gated: blocking them would stop everyday work. The rule covers them.
+Commands that restore packages as a side effect (`uv run`, `dotnet build/test/run/publish/pack`,
+`dart run/test/compile`, `flutter run/test/build`) get a malware-only check of their lockfile:
+a too-new version or a CVE never stops everyday work, but malware does. A passing check is
+stamped for `stamp_ttl_hours`, so it runs at most once a day per lockfile.
 
 If the hook itself fails on a command it recognizes, it denies the command: a broken gate
 must not let installs through.
 """
 
+import hashlib
 import json
+import os
 import re
 import shlex
 import sys
@@ -104,8 +108,10 @@ class Gate:
     """What a command needs before it may run.
 
     action: "allow"; "lockfile" (a fresh stamp for the lockfile found from `folder`);
-    "packages" (a fresh stamp for each pinned package); or "deny".
+    "malware" (the lockfiles found from `folder` are free of malware); "packages" (a fresh
+    stamp for each pinned package); or "deny".
     `post_check` marks a resolve-only command whose lockfile is checked after it runs.
+    `missing` is the reason to deny a "malware" gate when no lockfile exists yet; empty allows it.
     """
 
     action: str
@@ -114,6 +120,7 @@ class Gate:
     packages: tuple[Package, ...] = ()
     reason: str = ""
     post_check: bool = False
+    missing: str = ""
 
 
 # ---- reading the command ----
@@ -267,6 +274,8 @@ def classify_uv(args: list[str], folder: Path) -> Gate:
         if words[1] == "upgrade":
             return Gate("deny", folder, reason=RECIPES["pinned"])
         return classify_uvx(args[args.index(words[1]) + 1 :], folder)
+    if command == "run" and not flags & {"--script", "--no-project"}:
+        return Gate("malware", folder, lockfile)
     return Gate("allow", folder)
 
 
@@ -282,6 +291,9 @@ def classify_pipx(args: list[str], folder: Path) -> Gate:
 def classify_dart(args: list[str], folder: Path) -> Gate:
     words, values, _ = positionals(args, {"--directory", "-C"})
     folder = expand_path(values.get("--directory") or values.get("-C") or ".", folder)
+    if words[:1] and words[0] in {"run", "test", "build", "compile"}:
+        missing = "Run `dart pub get` (or `flutter pub get`) first; the hook then checks pubspec.lock."
+        return Gate("malware", folder, ("pubspec.lock",), missing=missing)
     if len(words) < 2 or words[0] != "pub":
         return Gate("allow", folder)
     if words[1] in {"get", "add", "upgrade", "downgrade"}:
@@ -300,6 +312,9 @@ def classify_dotnet(args: list[str], folder: Path) -> Gate:
     nuget = ("packages.lock.json", "project.assets.json")
     if words[:1] == ["restore"] or (len(words) >= 2 and "package" in words[:3] and words[0] == "add"):
         return Gate("allow", folder, nuget, post_check=True)
+    if words[:1] and words[0] in {"build", "test", "run", "publish", "pack"}:
+        missing = "Run `dotnet restore` first; the hook then checks what it restored."
+        return Gate("malware", folder, nuget, missing=missing)
     if words[:2] in (["tool", "install"], ["tool", "update"]):
         version = values.get("--version")
         if len(words) < 3 or not version or not EXACT_VERSION.match(version):
@@ -386,14 +401,19 @@ def find_named_lockfile(folder: Path, names: tuple[str, ...]) -> Path | None:
 
 def nuget_lockfiles(folder: Path) -> list[Path]:
     """Every NuGet lockfile under the folder: a solution restore writes one per project."""
-    skipped = {"node_modules", ".git", "bin"}
-    paths = [
-        path
-        for pattern in ("packages.lock.json", "project.assets.json")
-        for path in folder.rglob(pattern)
-        if not skipped & set(path.parts)
-    ]
+    skipped = {"node_modules", ".git", "bin", ".venv"}
+    paths = []
+    for root, directories, files in os.walk(folder):
+        directories[:] = [d for d in directories if d not in skipped]
+        paths += [Path(root) / name for name in ("packages.lock.json", "project.assets.json") if name in files]
     return sorted(paths) or ([found] if (found := find_named_lockfile(folder, ("packages.lock.json",))) else [])
+
+
+def gate_lockfiles(gate: Gate) -> list[Path]:
+    if "packages.lock.json" in gate.lockfile_names:
+        return nuget_lockfiles(gate.folder)
+    found = find_named_lockfile(gate.folder, gate.lockfile_names)
+    return [found] if found else []
 
 
 def summarize(verdict: Verdict, limit: int = 12) -> str:
@@ -437,6 +457,30 @@ class Checker:
             return None
         return f"{path} did not pass the package check:\n{summarize(verdict)}\n{bypass_hint(f'check {path}')}"
 
+    def check_malware(self, paths: list[Path]) -> str | None:
+        """Return why the lockfiles block on malware, or None. A full passing check of a single lockfile counts."""
+        config = self.store.load_config()
+        hashes = [lockfile_stamp_key(path) for path in paths]
+        key = "malware:" + hashlib.sha256("\n".join(sorted(hashes)).encode("utf-8")).hexdigest()
+        stamps = [key, hashes[0]] if len(hashes) == 1 else [key]
+        if any(self.store.has_valid_stamp(stamp, self.now, config.stamp_ttl_hours) for stamp in stamps):
+            return None
+        packages = sorted({package for path in paths for package in read_lockfile(path)})
+        label = ", ".join(str(path) for path in paths)
+        verdict, code = run_check(
+            packages,
+            key,
+            label,
+            store=self.store,
+            opener=self.opener,
+            sleep=self.sleep,
+            now=self.now,
+            malware_only=True,
+        )
+        if code == EXIT_PASSED:
+            return None
+        return f"Malware check of {label} did not pass. Do not run this project's code:\n{summarize(verdict)}"
+
     def check_packages(self, packages: tuple[Package, ...]) -> str | None:
         config = self.store.load_config()
         problems = []
@@ -467,6 +511,15 @@ def pre_tool_use(command: str, cwd: Path, checker: Checker, *, powershell: bool)
             reason = checker.check_lockfile(path)
             if reason:
                 return reason
+        if gate.action == "malware":
+            paths = gate_lockfiles(gate)
+            if not paths:
+                if gate.missing:
+                    return f"Blocked by the package install gate. {gate.missing}"
+                continue
+            reason = checker.check_malware(paths)
+            if reason:
+                return reason
         if gate.action == "packages":
             reason = checker.check_packages(gate.packages)
             if reason:
@@ -481,12 +534,7 @@ def post_tool_use(command: str, cwd: Path, checker: Checker, *, powershell: bool
     for gate in gates(command, cwd, powershell=powershell):
         if not gate.post_check:
             continue
-        if "packages.lock.json" in gate.lockfile_names:
-            paths = nuget_lockfiles(gate.folder)
-        else:
-            found = find_named_lockfile(gate.folder, gate.lockfile_names)
-            paths = [found] if found else []
-        for path in paths:
+        for path in gate_lockfiles(gate):
             reason = checker.check_lockfile(path)
             if reason:
                 blocked = True

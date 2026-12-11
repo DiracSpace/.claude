@@ -29,19 +29,13 @@ The checker's API calls are in [`API-REFERENCE.md`](./API-REFERENCE.md). The rul
 
 ### Step 0 — One-time setup (only when missing)
 
-Do this only when the hook is not registered, or pnpm's own cooldown is unset. Ask before each change, because both touch global configuration.
+Do this only when `~/.claude/settings.json` has no `install_gate.py` hook, or `pnpm config get minimumReleaseAge --location global` prints `undefined`. Ask first, because it changes global configuration:
 
-1. **pnpm's own cooldown.** `pnpm config get minimumReleaseAge --location global` prints `undefined` when it is unset. Offer `pnpm config set minimumReleaseAge 10080 --location global`: 7 days in minutes, matching `minimum_release_age_days`. With it, pnpm picks older versions itself instead of the check failing afterwards.
-2. **The hook.** When `~/.claude/settings.json` has no `install_gate.py` hook, offer to add it with the `update-config` skill:
+```bash
+uv run --script $HOME/.claude/skills/safe-install/scripts/package_guard.py setup
+```
 
-   ```json
-   {
-     "hooks": {
-       "PreToolUse": [{"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": "uv run --script \"$HOME/.claude/skills/safe-install/scripts/install_gate.py\"", "timeout": 600}]}],
-       "PostToolUse": [{"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": "uv run --script \"$HOME/.claude/skills/safe-install/scripts/install_gate.py\"", "timeout": 600}]}]
-     }
-   }
-   ```
+It registers the hook as both PreToolUse and PostToolUse on `Bash|PowerShell`, replacing any earlier install_gate entry and keeping everything else in the file. It also sets pnpm's `minimumReleaseAge` to the cooldown in minutes, and `minimumReleaseAgeExclude` to the trusted npm entries, so pnpm picks older versions itself. Run it again after trusting an npm package.
 
 ### Step 1 — Find the project
 

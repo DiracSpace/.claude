@@ -7,6 +7,7 @@
     check <lockfile> [--allow eco:name@version ...]
     check-package <ecosystem> <name> <version> [--allow eco:name@version ...]
     trust <ecosystem> <name> --reason TEXT [--version V] [--expires YYYY-MM-DD] [--private]
+    setup [--settings PATH]      once per machine: register the hook, mirror the cooldown into pnpm
 
 Lockfiles: pnpm-lock.yaml, uv.lock, pubspec.lock, packages.lock.json, obj/project.assets.json.
 Ecosystems: npm, PyPI, Pub, NuGet, PSGallery.
@@ -43,7 +44,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
-from lockfiles import LockfileError, Package, canonical_ecosystem, read_lockfile
+from lockfiles import NPM, LockfileError, Package, canonical_ecosystem, read_lockfile
+from machine_setup import DEFAULT_SETTINGS, Runner, apply_pnpm_cooldown, hook_command, register_hook, run_command
 from sources import SEVERITIES, Opener, Sleep, SourceError, published_dates, scan
 from store import (
     DEFAULT_HOME,
@@ -126,7 +128,9 @@ def evaluate(
     sleep: Sleep,
     now: datetime,
     store: Store,
+    malware_only: bool = False,
 ) -> Verdict:
+    """Judge the packages. `malware_only` keeps the malware scan and drops every other check."""
     verdict = Verdict(checked=len(packages))
     today = now.date()
     trust = {p.key: config.trust_for(p, today) for p in packages}
@@ -146,7 +150,8 @@ def evaluate(
     if private:
         verdict.warnings.append(f"{len(private)} private trusted package(s) were not sent anywhere and not checked")
     public = [p for p in packages if p.key not in private]
-    verdict.unverifiable = [p.key for p in public if not p.registry and not waive(p, "registry source")]
+    if not malware_only:
+        verdict.unverifiable = [p.key for p in public if not p.registry and not waive(p, "registry source")]
     registry = [p for p in public if p.registry]
 
     vuln_cache = store.read_cache(store.vulns_path)
@@ -163,11 +168,15 @@ def evaluate(
         for finding in result.findings:
             if finding.kind == "malware":
                 verdict.malware.append(finding.to_json())
+            elif malware_only:
+                continue
             elif not blocks(finding.severity, config.block_vulnerabilities_at):
                 verdict.warnings.append(f"{finding.package.key}: {finding.id} ({finding.severity}) {finding.title}")
             elif not waive(finding.package, f"vulnerability {finding.id}", by_trust=False):
                 verdict.vulnerabilities.append(finding.to_json())
 
+    if malware_only:
+        return verdict
     minimum_age = timedelta(days=config.minimum_release_age_days)
     needs_date = [p for p in registry if trust[p.key] is None]
     if result is not None and config.minimum_release_age_days <= RECENT_RELEASE_DAYS:
@@ -199,11 +208,14 @@ def run_check(
     opener: Opener = urllib.request.urlopen,
     sleep: Sleep = time.sleep,
     now: datetime | None = None,
+    malware_only: bool = False,
 ) -> tuple[Verdict, int]:
     """Evaluate the packages, write the stamp when they pass, and return the verdict and exit code."""
     now = now or datetime.now(UTC)
     config = store.load_config()
-    verdict = evaluate(packages, config, set(allowed), opener=opener, sleep=sleep, now=now, store=store)
+    verdict = evaluate(
+        packages, config, set(allowed), opener=opener, sleep=sleep, now=now, store=store, malware_only=malware_only
+    )
     if verdict.error:
         return verdict, EXIT_UNREACHABLE
     if verdict.blocked:
@@ -236,6 +248,9 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     trust.add_argument("--version")
     trust.add_argument("--expires", type=date.fromisoformat, metavar="YYYY-MM-DD")
     trust.add_argument("--private", action="store_true", help="never send this name anywhere; it is not checked")
+
+    setup = commands.add_parser("setup", help="register the install gate hook and set pnpm's cooldown")
+    setup.add_argument("--settings", type=Path, default=DEFAULT_SETTINGS, help="default ~/.claude/settings.json")
     return parser.parse_args(argv)
 
 
@@ -251,16 +266,27 @@ def main(
     opener: Opener = urllib.request.urlopen,
     sleep: Sleep = time.sleep,
     now: datetime | None = None,
+    run: Runner = run_command,
 ) -> int:
     args = parse_args(argv)
     store = Store(args.home)
     try:
+        if args.command == "setup":
+            command = hook_command()
+            changed = register_hook(args.settings, command)
+            pnpm = apply_pnpm_cooldown(store.load_config(), (now or datetime.now(UTC)).date(), run)
+            hook = {"settings": str(args.settings), "command": command, "changed": changed}
+            print(json.dumps({"hook": hook, "pnpm": pnpm}, indent=2))
+            return EXIT_PASSED
         if args.command == "trust":
             entry = TrustEntry(
                 canonical_ecosystem(args.ecosystem), args.name, args.reason, args.version, args.expires, args.private
             )
             changed = store.add_trust(entry)
-            print(json.dumps({"trusted": entry.to_json(), "changed": changed, "config": str(store.config_path)}))
+            body = {"trusted": entry.to_json(), "changed": changed, "config": str(store.config_path)}
+            if entry.ecosystem == NPM:
+                body["next"] = "run setup again so pnpm's own cooldown excludes it too"
+            print(json.dumps(body))
             return EXIT_PASSED
         allowed = parse_allow(args.allow)
         if args.command == "check":
