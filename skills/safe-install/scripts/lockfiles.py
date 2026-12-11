@@ -29,7 +29,10 @@ LOCKFILE_NAMES = (
     "pubspec.lock",
     "packages.lock.json",
     "project.assets.json",
+    "dotnet-tools.json",
 )
+# Where a lockfile sits relative to its project folder, when not in the folder itself.
+LOCKFILE_FOLDERS = {"project.assets.json": ("obj",), "dotnet-tools.json": (".config", "")}
 
 PUBLIC_NPM_TARBALL = "https://registry.npmjs.org/"
 PEER_SUFFIX = re.compile(r"\(.*\)$")
@@ -68,6 +71,7 @@ def read_lockfile(path: Path) -> list[Package]:
         "pubspec.lock": parse_pubspec_lock,
         "packages.lock.json": parse_nuget_lock,
         "project.assets.json": parse_nuget_assets,
+        "dotnet-tools.json": parse_dotnet_tools,
     }
     parser = parsers.get(path.name)
     if parser is None:
@@ -79,16 +83,14 @@ def read_lockfile(path: Path) -> list[Package]:
     return sorted(set(parser(text)))
 
 
-def find_lockfile(start: Path) -> Path | None:
-    """Return the nearest lockfile in `start` or a parent folder, or None."""
+def find_lockfile(start: Path, names: tuple[str, ...] = LOCKFILE_NAMES) -> Path | None:
+    """Return the nearest of the named lockfiles in `start` or a parent folder, or None."""
     for folder in (start, *start.parents):
-        for name in LOCKFILE_NAMES:
-            if name == "project.assets.json":
-                candidate = folder / "obj" / name
-            else:
-                candidate = folder / name
-            if candidate.is_file():
-                return candidate
+        for name in names:
+            for subfolder in LOCKFILE_FOLDERS.get(name, ("",)):
+                candidate = folder / subfolder / name
+                if candidate.is_file():
+                    return candidate
     return None
 
 
@@ -190,6 +192,16 @@ def load_json(text: str, name: str) -> dict:
         return json.loads(text)
     except ValueError as error:
         raise LockfileError(f"{name} is not valid JSON: {error}") from None
+
+
+def parse_dotnet_tools(text: str) -> list[Package]:
+    """The local tool manifest that `dotnet tool restore` installs from: every tool pins its version."""
+    tools = load_json(text, "dotnet-tools.json").get("tools", {})
+    return [
+        Package(NUGET, name, str(tool["version"]))
+        for name, tool in tools.items()
+        if isinstance(tool, dict) and tool.get("version")
+    ]
 
 
 def parse_nuget_lock(text: str) -> list[Package]:

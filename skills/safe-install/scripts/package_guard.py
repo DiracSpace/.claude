@@ -53,6 +53,7 @@ from store import (
     ConfigError,
     Store,
     TrustEntry,
+    check_trust_pattern,
     lockfile_stamp_key,
     package_stamp_key,
     write_json,
@@ -219,6 +220,8 @@ def run_check(
     if verdict.error:
         return verdict, EXIT_UNREACHABLE
     if verdict.blocked:
+        if not malware_only:
+            store.write_failure(stamp_key, now, label)
         return verdict, EXIT_BLOCKED
     store.write_stamp(stamp_key, now, label)
     return verdict, EXIT_PASSED
@@ -279,6 +282,7 @@ def main(
             print(json.dumps({"hook": hook, "pnpm": pnpm}, indent=2))
             return EXIT_PASSED
         if args.command == "trust":
+            check_trust_pattern(args.name)
             entry = TrustEntry(
                 canonical_ecosystem(args.ecosystem), args.name, args.reason, args.version, args.expires, args.private
             )

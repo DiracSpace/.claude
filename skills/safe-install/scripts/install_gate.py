@@ -27,7 +27,13 @@ tells Claude the verdict, so a blocked package is reported before anything is in
 Commands that restore packages as a side effect (`uv run`, `dotnet build/test/run/publish/pack`,
 `dart run/test/compile`, `flutter run/test/build`) get a malware-only check of their lockfile:
 a too-new version or a CVE never stops everyday work, but malware does. A passing check is
-stamped for `stamp_ttl_hours`, so it runs at most once a day per lockfile.
+stamped for `stamp_ttl_hours`, so it runs at most once a day per lockfile. A lockfile whose
+full check blocked (after `uv add --no-sync`, `dotnet restore`...) is denied outright until it
+is reverted or waived: otherwise `uv run` or `dotnet build` would install what the check refused.
+
+The command line is split on `&&`, `||`, `;`, `|`, `&`, newlines, parentheses, braces, `$(` and
+backticks; leading `VAR=value` assignments and wrappers (`env`, `sudo`, `time`...) are skipped,
+and `bash -c`, `pwsh -Command` or `cmd /c` are read recursively.
 
 If the hook itself fails on a command it recognizes, it denies the command: a broken gate
 must not let installs through.
@@ -47,21 +53,47 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TextIO
 
-from lockfiles import NPM, NUGET, PSGALLERY, PUB, PYPI, Package, read_lockfile
+from lockfiles import NPM, NUGET, PSGALLERY, PUB, PYPI, Package, find_lockfile, read_lockfile
 from package_guard import EXIT_PASSED, Verdict, run_check
 from sources import Opener, Sleep
 from store import Store, lockfile_stamp_key, package_stamp_key
 
-GUARD = "uv run --script $HOME/.claude/skills/safe-install/scripts/package_guard.py"
+# The guard beside this script, wherever the repository is checked out, so the hint runs as written.
+GUARD = f'uv run --script "{(Path(__file__).resolve().parent / "package_guard.py").as_posix()}"'
 PREFILTER = re.compile(
-    r"\b(pnpm|npm|npx|yarn|uvx?|pipx?|pip3|dart|flutter|dotnet|install-module|install-psresource"
-    r"|update-module|update-psresource|save-module|save-psresource)\b",
+    r"\b(pnpm|pnpx|pnx|pn|npm|npx|yarn|uvx?|pipx?|pip3|dart|flutter|dotnet|install-module|install-psresource"
+    r"|update-module|update-psresource|save-module|save-psresource|install-script|update-script|save-script)\b",
     re.IGNORECASE,
 )
-SEPARATORS = re.compile(r"&&|\|\||[;|\n]")
+# A lone `&` separates commands in bash, but not inside `2>&1` or `&>`. A backtick substitutes a
+# command in bash and only escapes in PowerShell.
+POSIX_SEPARATORS = re.compile(r"&&|\|\||(?<![<>&])&(?![&>])|\$\(|[;|\n()`{}]")
+POWERSHELL_SEPARATORS = re.compile(r"&&|\|\||(?<![<>&])&(?![&>])|\$\(|[;|\n(){}]")
+# Separators inside a literal (single quotes, an escape) are swapped for private-use characters
+# while the line is split, then swapped back. `<` is hidden too, so a quoted `<<` is no here-document.
+MASK = {char: chr(0xE000 + ord(char)) for char in ";&|\n(){}`$<"}
+UNMASK = {ord(masked): char for char, masked in MASK.items()}
+HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 EXACT_VERSION = re.compile(r"^v?\d+(\.\d+)*([-+][0-9A-Za-z.-]+)?$")
+ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 CHANGE_DIRECTORY = {"cd", "set-location", "sl", "pushd", "chdir"}
-WRAPPERS = {"&", "sudo", "command", "call"}
+WRAPPERS = {"&", "sudo", "command", "call", "env", "time", "nohup", "exec", "nice", "xargs"}
+SHELLS = {"bash", "sh", "zsh", "dash", "pwsh", "powershell", "cmd"}
+SHELL_COMMAND_FLAGS = {"-c", "-command", "/c", "/k"}
+PS_VALUE_OPTIONS = {
+    "-name",
+    "-requiredversion",
+    "-version",
+    "-minimumversion",
+    "-maximumversion",
+    "-scope",
+    "-repository",
+    "-credential",
+    "-proxy",
+    "-path",
+    "-literalpath",
+    "-destination",
+}
 
 PNPM_VALUE_FLAGS = {"-C", "--dir", "--filter", "-F", "--reporter", "--loglevel"}
 UV_VALUE_FLAGS = {
@@ -84,6 +116,8 @@ UV_VALUE_FLAGS = {
     "--requirement",
     "-c",
     "--constraint",
+    "--with-requirements",
+    "--with-editable",
 }
 
 RECIPES = {
@@ -95,6 +129,10 @@ RECIPES = {
     "uv": (
         "Resolve first, without installing: `uv add <packages> --no-sync` or `uv lock`. This hook then"
         " checks uv.lock. Install with `uv sync --locked`."
+    ),
+    "create": (
+        "A starter downloads an unchecked package. Run it pinned instead: `pnpm dlx create-<name>@<version>`,"
+        " which the hook checks first."
     ),
     "pinned": (
         "Pin an exact version (npm and uvx: name@1.2.3, pip: name==1.2.3, dotnet: --version 1.2.3,"
@@ -112,6 +150,7 @@ class Gate:
     stamp for each pinned package); or "deny".
     `post_check` marks a resolve-only command whose lockfile is checked after it runs.
     `missing` is the reason to deny a "malware" gate when no lockfile exists yet; empty allows it.
+    A classifier returns several gates when one command needs several checks (`uv run --with x==1`).
     """
 
     action: str
@@ -124,6 +163,83 @@ class Gate:
 
 
 # ---- reading the command ----
+
+
+def separators(powershell: bool) -> re.Pattern[str]:
+    return POWERSHELL_SEPARATORS if powershell else POSIX_SEPARATORS
+
+
+def command_tokens(segment: str, *, powershell: bool) -> list[str]:
+    """The segment's words without leading `VAR=value` assignments and wrappers such as `env` or `sudo`."""
+    tokens = split_tokens(segment.translate(UNMASK), powershell=powershell)
+    while tokens and (tokens[0].lower() in WRAPPERS or ASSIGNMENT.match(tokens[0])):
+        tokens = tokens[1:]
+    return tokens
+
+
+def feeds_a_shell(line: str, *, powershell: bool) -> bool:
+    return any(
+        (tokens := command_tokens(segment, powershell=powershell)) and executable(tokens[0]) in SHELLS
+        for segment in separators(powershell).split(line)
+    )
+
+
+def mask_literals(command: str, *, powershell: bool) -> str:
+    """Hide what the shell runs nothing from, so splitting the command never reads data as commands.
+
+    That is the inside of single quotes, an escaped character, a PowerShell `@'...'@` here-string,
+    and the body of a here-document, which is dropped unless a shell reads it (`bash <<EOF`,
+    `cat <<EOF | sh`). The scan is one pass, line by line, so an apostrophe inside a body never
+    opens a quote that would hide the commands after it.
+    """
+    escape = "`" if powershell else "\\"
+    output: list[str] = []
+    quote: str | None = None
+    lines = command.split("\n")
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        index += 1
+        here_string = powershell and quote is None and line.rstrip()[-2:] in {"@'", '@"'}
+        if here_string:
+            line = line.rstrip()[:-2]
+        line_start = len(output)
+        escaped = False
+        for char in line:
+            if escaped:
+                output.append(MASK.get(char, char))
+                escaped = False
+            elif quote == "'":
+                quote = None if char == "'" else quote
+                output.append(char if char == "'" else MASK.get(char, char))
+            elif char == escape:
+                escaped = True
+                output.append(char)
+            elif quote == '"':
+                quote = None if char == '"' else quote
+                output.append(MASK["<"] if char == "<" else char)
+            else:
+                quote = char if char in "'\"" else None
+                output.append(char)
+        if escaped:  # a line continuation joins the next line
+            output.append(" ")
+            continue
+        if quote is not None:  # a newline inside quotes is part of the text
+            output.append(MASK["\n"])
+            continue
+        if here_string:
+            end = next((i for i in range(index, len(lines)) if lines[i].startswith(("'@", '"@'))), len(lines))
+            index = min(end + 1, len(lines))
+            output.append("\n")
+            continue
+        logical = "".join(output[line_start:])
+        for match in [] if powershell else HEREDOC.finditer(logical):
+            end = next((i for i in range(index, len(lines)) if lines[i].strip() == match[2]), len(lines))
+            if feeds_a_shell(logical, powershell=False):
+                output.append("\n" + mask_literals("\n".join(lines[index:end]), powershell=False))
+            index = min(end + 1, len(lines))
+        output.append("\n")
+    return "".join(output)
 
 
 def split_tokens(segment: str, *, powershell: bool) -> list[str]:
@@ -170,6 +286,17 @@ def positionals(args: list[str], value_flags: set[str]) -> tuple[list[str], dict
     return found, values, flags
 
 
+def option_values(args: list[str], name: str) -> list[str]:
+    """Every value of a repeatable option, given as `--name value` or `--name=value`, split at commas."""
+    values = []
+    for index, token in enumerate(args):
+        if token == name and index + 1 < len(args):
+            values.append(args[index + 1])
+        elif token.startswith(name + "="):
+            values.append(token.partition("=")[2])
+    return [part for value in values for part in value.split(",") if part]
+
+
 def npm_spec(spec: str) -> Package | None:
     at = spec.rfind("@")
     if at <= 0 or not EXACT_VERSION.match(spec[at + 1 :]):
@@ -203,6 +330,8 @@ def classify_pnpm(args: list[str], folder: Path) -> Gate:
     lockfile = ("pnpm-lock.yaml",)
     if command in {"dlx"}:
         return pinned(rest[:1], npm_spec, folder)
+    if command == "create":
+        return Gate("deny", folder, reason=RECIPES["create"])
     if command not in {"install", "i", "add", "update", "up", "upgrade"}:
         return Gate("allow", folder)
     if "-g" in flags or "--global" in flags:
@@ -225,7 +354,9 @@ def classify_npm(args: list[str], folder: Path) -> Gate:
     command = words[0] if words else ""
     if command in {"exec", "x"}:
         return classify_npx(args[args.index(command) + 1 :], folder)
-    if command in {"install", "i", "ci", "add", "update", "up", "isntall", "in"}:
+    if command in {"install", "i", "ci", "add", "update", "up", "isntall", "in", "it", "cit"}:
+        return Gate("deny", folder, reason=RECIPES["npm"])
+    if command in {"install-test", "install-ci-test"} or (command in {"init", "create"} and len(words) > 1):
         return Gate("deny", folder, reason=RECIPES["npm"])
     return Gate("allow", folder)
 
@@ -233,13 +364,15 @@ def classify_npm(args: list[str], folder: Path) -> Gate:
 def classify_yarn(args: list[str], folder: Path) -> Gate:
     words, _, _ = positionals(args, set())
     command = words[0] if words else "install"
-    if command in {"add", "install", "up", "upgrade", "dlx"}:
+    if command in {"add", "install", "up", "upgrade", "dlx", "create"}:
         return Gate("deny", folder, reason=RECIPES["npm"])
     return Gate("allow", folder)
 
 
 def classify_pip(args: list[str], folder: Path) -> Gate:
     words, values, _ = positionals(args, UV_VALUE_FLAGS)
+    if words[:1] == ["sync"]:
+        return Gate("deny", folder, reason=RECIPES["uv"])
     if not words or words[0] != "install":
         return Gate("allow", folder)
     if values.keys() & {"-r", "--requirement"}:
@@ -249,11 +382,13 @@ def classify_pip(args: list[str], folder: Path) -> Gate:
 
 def classify_uvx(args: list[str], folder: Path) -> Gate:
     words, values, _ = positionals(args, UV_VALUE_FLAGS)
+    if values.keys() & {"--with-requirements", "--with-editable"}:
+        return Gate("deny", folder, reason=RECIPES["pinned"])
     spec = values.get("--from") or (words[0] if words else "")
-    return pinned([spec] if spec else [], pypi_spec, folder)
+    return pinned([spec, *option_values(args, "--with")] if spec else [], pypi_spec, folder)
 
 
-def classify_uv(args: list[str], folder: Path) -> Gate:
+def classify_uv(args: list[str], folder: Path) -> Gate | list[Gate]:
     words, values, flags = positionals(args, UV_VALUE_FLAGS)
     folder = expand_path(values.get("--directory") or values.get("--project") or ".", folder)
     command = words[0] if words else ""
@@ -274,8 +409,14 @@ def classify_uv(args: list[str], folder: Path) -> Gate:
         if words[1] == "upgrade":
             return Gate("deny", folder, reason=RECIPES["pinned"])
         return classify_uvx(args[args.index(words[1]) + 1 :], folder)
-    if command == "run" and not flags & {"--script", "--no-project"}:
-        return Gate("malware", folder, lockfile)
+    if command == "run":
+        if values.keys() & {"--with-requirements", "--with-editable"}:
+            return Gate("deny", folder, reason=RECIPES["pinned"])
+        extra = option_values(args, "--with")
+        run = [pinned(extra, pypi_spec, folder)] if extra else []
+        if not flags & {"--script", "--no-project"}:
+            run.append(Gate("malware", folder, lockfile))
+        return run or Gate("allow", folder)
     return Gate("allow", folder)
 
 
@@ -315,12 +456,29 @@ def classify_dotnet(args: list[str], folder: Path) -> Gate:
     if words[:1] and words[0] in {"build", "test", "run", "publish", "pack"}:
         missing = "Run `dotnet restore` first; the hook then checks what it restored."
         return Gate("malware", folder, nuget, missing=missing)
+    if words[:2] == ["tool", "restore"]:
+        return Gate("lockfile", folder, ("dotnet-tools.json",))
+    if words[:2] == ["new", "install"]:
+        return classify_dotnet_template(words[2:], folder)
     if words[:2] in (["tool", "install"], ["tool", "update"]):
         version = values.get("--version")
         if len(words) < 3 or not version or not EXACT_VERSION.match(version):
             return Gate("deny", folder, reason=RECIPES["pinned"])
         return Gate("packages", folder, packages=(Package(NUGET, words[2], version),))
     return Gate("allow", folder)
+
+
+def classify_dotnet_template(specs: list[str], folder: Path) -> Gate:
+    """`dotnet new install Name::1.2.3` downloads a NuGet package; a local .nupkg or folder does not."""
+    packages = []
+    for spec in specs:
+        if spec.lower().endswith(".nupkg") or "/" in spec or "\\" in spec or spec.startswith("."):
+            continue
+        name, separator, version = spec.partition("::") if "::" in spec else spec.rpartition("@")
+        if not separator or not name or not EXACT_VERSION.match(version):
+            return Gate("deny", folder, reason=RECIPES["pinned"] + " For templates: `dotnet new install Name::1.2.3`.")
+        packages.append(Package(NUGET, name, version))
+    return Gate("packages", folder, packages=tuple(packages)) if packages else Gate("allow", folder)
 
 
 def classify_powershell_module(args: list[str], folder: Path) -> Gate:
@@ -332,15 +490,24 @@ def classify_powershell_module(args: list[str], folder: Path) -> Gate:
                 return args[lowered.index(name) + 1]
         return None
 
-    name = option("-name") or next((a for a in args if not a.startswith("-")), None)
+    # A bare word right after an option such as -Scope is that option's value, not the module name.
+    bare = [
+        arg
+        for index, arg in enumerate(args)
+        if not arg.startswith("-") and (index == 0 or lowered[index - 1] not in PS_VALUE_OPTIONS)
+    ]
+    name = option("-name") or next(iter(bare), None)
     version = option("-requiredversion", "-version")
     if not name or "," in name or not version or not EXACT_VERSION.match(version):
         return Gate("deny", folder, reason=RECIPES["pinned"])
     return Gate("packages", folder, packages=(Package(PSGALLERY, name, version),))
 
 
-CLASSIFIERS: dict[str, Callable[[list[str], Path], Gate]] = {
+CLASSIFIERS: dict[str, Callable[[list[str], Path], Gate | list[Gate]]] = {
     "pnpm": classify_pnpm,
+    "pn": classify_pnpm,
+    "pnx": lambda args, folder: classify_pnpm(["dlx", *args], folder),
+    "pnpx": lambda args, folder: classify_pnpm(["dlx", *args], folder),
     "npm": classify_npm,
     "npx": classify_npx,
     "yarn": classify_yarn,
@@ -358,45 +525,43 @@ CLASSIFIERS: dict[str, Callable[[list[str], Path], Gate]] = {
     "update-psresource": classify_powershell_module,
     "save-module": classify_powershell_module,
     "save-psresource": classify_powershell_module,
+    "install-script": classify_powershell_module,
+    "update-script": classify_powershell_module,
+    "save-script": classify_powershell_module,
 }
 
 
 def gates(command: str, cwd: Path, *, powershell: bool = False) -> list[Gate]:
     """Return a gate for every package command in a shell command line, following `cd` along the way."""
-    found = []
+    found: list[Gate] = []
     folder = cwd
-    for segment in SEPARATORS.split(command):
-        tokens = split_tokens(segment, powershell=powershell)
-        while tokens and tokens[0].lower() in WRAPPERS:
-            tokens = tokens[1:]
+    for segment in separators(powershell).split(mask_literals(command, powershell=powershell)):
+        tokens = command_tokens(segment, powershell=powershell)
         if not tokens:
             continue
         tool = executable(tokens[0])
         args = tokens[1:]
+        inner = next((index for index, arg in enumerate(args) if arg.lower() in SHELL_COMMAND_FLAGS), None)
+        if tool in SHELLS and inner is not None and inner + 1 < len(args):
+            found += gates(" ".join(args[inner + 1 :]), folder, powershell=tool in {"pwsh", "powershell"})
+            continue
         if tool in CHANGE_DIRECTORY:
             target = [a for a in args if not a.startswith("-") and a.lower() != "/d"]
             folder = expand_path(target[0], folder) if target else Path.home()
             continue
         if re.fullmatch(r"python[0-9.]*|py", tool) and args[:2] == ["-m", "pip"]:
             tool, args = "pip", args[2:]
-        if any("package_guard.py" in a or "install_gate.py" in a for a in args):
-            continue
+        if tool == "uv" and args[:2] == ["run", "--script"] and args[2:3]:
+            if Path(args[2]).name in {"package_guard.py", "install_gate.py"}:
+                continue
         classifier = CLASSIFIERS.get(tool)
         if classifier is not None:
-            found.append(classifier(args, folder))
+            result = classifier(args, folder)
+            found += result if isinstance(result, list) else [result]
     return found
 
 
 # ---- checking ----
-
-
-def find_named_lockfile(folder: Path, names: tuple[str, ...]) -> Path | None:
-    for candidate_folder in (folder, *folder.parents):
-        for name in names:
-            candidate = candidate_folder / ("obj" if name == "project.assets.json" else "") / name
-            if candidate.is_file():
-                return candidate
-    return None
 
 
 def nuget_lockfiles(folder: Path) -> list[Path]:
@@ -406,13 +571,13 @@ def nuget_lockfiles(folder: Path) -> list[Path]:
     for root, directories, files in os.walk(folder):
         directories[:] = [d for d in directories if d not in skipped]
         paths += [Path(root) / name for name in ("packages.lock.json", "project.assets.json") if name in files]
-    return sorted(paths) or ([found] if (found := find_named_lockfile(folder, ("packages.lock.json",))) else [])
+    return sorted(paths) or ([found] if (found := find_lockfile(folder, ("packages.lock.json",))) else [])
 
 
 def gate_lockfiles(gate: Gate) -> list[Path]:
     if "packages.lock.json" in gate.lockfile_names:
         return nuget_lockfiles(gate.folder)
-    found = find_named_lockfile(gate.folder, gate.lockfile_names)
+    found = find_lockfile(gate.folder, gate.lockfile_names)
     return [found] if found else []
 
 
@@ -461,6 +626,13 @@ class Checker:
         """Return why the lockfiles block on malware, or None. A full passing check of a single lockfile counts."""
         config = self.store.load_config()
         hashes = [lockfile_stamp_key(path) for path in paths]
+        failed = [path for path, stamp in zip(paths, hashes, strict=True) if self.store.has_failure(stamp)]
+        if failed:
+            return (
+                f"{', '.join(map(str, failed))} failed the full package check, so running this project would install"
+                " what the check refused. Revert the change that produced it, or have the user waive the findings."
+                f"\n{bypass_hint(f'check {failed[0]}')}"
+            )
         key = "malware:" + hashlib.sha256("\n".join(sorted(hashes)).encode("utf-8")).hexdigest()
         stamps = [key, hashes[0]] if len(hashes) == 1 else [key]
         if any(self.store.has_valid_stamp(stamp, self.now, config.stamp_ttl_hours) for stamp in stamps):
@@ -505,7 +677,7 @@ def pre_tool_use(command: str, cwd: Path, checker: Checker, *, powershell: bool)
         if gate.action == "deny":
             return f"Blocked by the package install gate. {gate.reason}"
         if gate.action == "lockfile":
-            path = find_named_lockfile(gate.folder, gate.lockfile_names)
+            path = find_lockfile(gate.folder, gate.lockfile_names)
             if path is None:
                 return f"No {gate.lockfile_names[0]} found from {gate.folder}; resolve one first, without installing."
             reason = checker.check_lockfile(path)
@@ -538,7 +710,11 @@ def post_tool_use(command: str, cwd: Path, checker: Checker, *, powershell: bool
             reason = checker.check_lockfile(path)
             if reason:
                 blocked = True
-                undo = "" if path.name in {"pnpm-lock.yaml", "uv.lock"} else " Revert this change before any build."
+                undo = (
+                    ""
+                    if path.name == "pnpm-lock.yaml"
+                    else " Revert this change before any build or run; until then the hook denies them."
+                )
                 messages.append(reason + undo)
             else:
                 messages.append(f"{path} passed the package check.")
@@ -546,7 +722,8 @@ def post_tool_use(command: str, cwd: Path, checker: Checker, *, powershell: bool
 
 
 def respond(event: dict, checker: Checker) -> dict | None:
-    command = str(event.get("tool_input", {}).get("command", ""))
+    tool_input = event.get("tool_input")
+    command = str(tool_input.get("command", "")) if isinstance(tool_input, dict) else ""
     if not PREFILTER.search(command):
         return None
     cwd = Path(event.get("cwd") or Path.cwd())
@@ -597,6 +774,8 @@ def main(
     try:
         event = json.loads(stdin.read() or "{}")
     except ValueError:
+        return 0
+    if not isinstance(event, dict):
         return 0
     checker = Checker(store or Store(), opener, sleep, now or datetime.now(UTC))
     output = respond(event, checker)

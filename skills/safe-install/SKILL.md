@@ -2,7 +2,7 @@
 name: safe-install
 description: Installs pnpm dependencies safely. It resolves the lockfile without installing, checks every pinned version for malware, high or critical CVEs and releases younger than the cooldown (cve.now, with OSV as fallback), then installs from the frozen lockfile. Use whenever a JavaScript package is added, updated or installed. Its checker and hook also guard uv, Dart, NuGet and PowerShell installs.
 argument-hint: "[package[@version] ...] [--dev]"
-allowed-tools: Read Glob Bash(uv run --script *package_guard.py:*) Bash(pnpm *)
+allowed-tools: Read Glob Bash(uv run --script *package_guard.py check *) Bash(uv run --script *package_guard.py check-package *) Bash(pnpm *)
 ---
 
 This skill adds or installs pnpm packages without running code from a package nobody has checked yet. Supply-chain malware usually arrives as a freshly published version of a trusted package and is caught days later. So the skill installs only versions that are old enough, free of known malware and free of serious CVEs. [`scripts/package_guard.py`](./scripts/package_guard.py) owns every decision; this file says what to run and what to report.
@@ -78,8 +78,10 @@ Then ask whether to undo the resolve with `git checkout -- package.json pnpm-loc
 
 Offer a bypass only for `vulnerabilities`, `too_new`, `unknown_age` and `unverifiable`, and only when the user asks. Two kinds:
 
-- **once:** `package_guard.py check pnpm-lock.yaml --allow npm:{name}@{version}`;
-- **for good:** `package_guard.py trust npm {name} --reason "{the user's reason}" [--version {version}] [--expires YYYY-MM-DD]`. A name pattern such as `@me/*` covers the user's own packages. Add `--private` for packages from a private feed: they are never sent anywhere, and never checked.
+- **once:** `package_guard.py check pnpm-lock.yaml --allow npm:{name}@{version}`. This is the only way to waive a CVE;
+- **for good:** `package_guard.py trust npm {name} --reason "{the user's reason}" [--version {version}] [--expires YYYY-MM-DD]`. It waives `too_new`, `unknown_age` and `unverifiable`, never a CVE. A name pattern such as `@me/*` covers the user's own packages; a pattern that starts with a wildcard is refused. Add `--private` for packages from a private feed: they are never sent anywhere, and never checked.
+
+`trust` and `setup` are not in this skill's allowed tools on purpose: each asks for permission, so the user sees the exact command before a check is switched off.
 
 ### Step 4 — Install from the frozen lockfile
 

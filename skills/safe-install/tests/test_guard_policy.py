@@ -289,3 +289,25 @@ def test_malware_only_ignores_cves_age_and_source(store):
     assert code == package_guard.EXIT_PASSED
     assert verdict.to_json()["vulnerabilities"] == [] and verdict.unverifiable == []
     assert not [url for url in opener.urls() if "registry.npmjs.org" in url]
+
+
+def test_a_blocked_full_check_is_remembered_and_a_malware_only_one_is_not(store):
+    opener = router([affected(LODASH, "CVE-HIGH", "high")])
+
+    package_guard.run_check([LODASH], "full", "t", store=store, opener=opener, sleep=no_sleep, now=NOW)
+    package_guard.run_check(
+        [LODASH], "quick", "t", store=store, opener=opener, sleep=no_sleep, now=NOW, malware_only=True
+    )
+
+    assert store.has_failure("full")
+    assert not store.has_failure("quick")
+
+
+@pytest.mark.parametrize("pattern", ["*", "@*/*", "?eft-pad", "[a-z]*"])
+def test_trust_refuses_a_pattern_that_matches_everything(tmp_path, capsys, pattern):
+    code = package_guard.main(["--home", str(tmp_path), "trust", "npm", pattern, "--reason", "x"])
+
+    assert code == package_guard.EXIT_BAD_INPUT
+    assert "must start with a package name or a scope" in capsys.readouterr().err
+    with pytest.raises(ConfigError):
+        parse_config({"trusted": [{"ecosystem": "npm", "name": pattern, "reason": "x"}]})

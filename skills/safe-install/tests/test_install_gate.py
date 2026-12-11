@@ -85,6 +85,47 @@ MALWARE = ("malware", False, ())
         ("dotnet tool install -g dotnet-ef --version 8.0.4", [("packages", False, ("NuGet:dotnet-ef@8.0.4",))]),
         ("cd web && pnpm add zod && pnpm install --frozen-lockfile", [DENY, LOCKFILE]),
         ("echo hi | pnpm install", [DENY]),
+        ("CI=1 pnpm add zod", [DENY]),
+        ("env CI=1 pnpm add zod", [DENY]),
+        ("true & pnpm add zod", [DENY]),
+        ("pnpm install --frozen-lockfile 2>&1", [LOCKFILE]),
+        ("(cd web && pnpm add zod)", [DENY]),
+        ("echo $(pnpm add zod)", [DENY]),
+        ("echo `pnpm add zod`", [DENY]),
+        ('echo "$(pnpm add zod)"', [DENY]),
+        ("bash -c 'pnpm add zod'", [DENY]),
+        ("echo 'pnpm add zod; uv sync'", []),
+        ("sed -i 's|`pnpm add zod`|x|' notes.md", []),
+        ("echo pnpm add zod \\; ls", []),
+        ("pn add zod", [DENY]),
+        ("pnx cowsay", [DENY]),
+        ("pnpx cowsay@1.6.0", [("packages", False, ("npm:cowsay@1.6.0",))]),
+        ("pnpm create vite", [DENY]),
+        ("npm init", [ALLOW]),
+        ("npm init vite", [DENY]),
+        ("npm cit", [DENY]),
+        ("yarn create vite", [DENY]),
+        ("uv run --with rich pytest", [DENY, MALWARE]),
+        ("uv run --with rich==13.7.1 pytest", [("packages", False, ("PyPI:rich@13.7.1",)), MALWARE]),
+        ("uv run --no-project --with=rich==13.7.1 x.py", [("packages", False, ("PyPI:rich@13.7.1",))]),
+        ("uv run --with-requirements r.txt pytest", [DENY]),
+        ("uvx --with rich ruff@0.6.0", [DENY]),
+        ("uvx --with rich==13.7.1 ruff@0.6.0", [("packages", False, ("PyPI:ruff@0.6.0", "PyPI:rich@13.7.1"))]),
+        ("uv pip sync requirements.txt", [DENY]),
+        ("uv run --script ./package_guard.py check uv.lock", []),
+        ("pnpm add evil package_guard.py", [DENY]),
+        ("dotnet tool restore", [LOCKFILE]),
+        ("dotnet new install Avalonia.Templates", [DENY]),
+        (
+            "dotnet new install Avalonia.Templates::11.0.10",
+            [("packages", False, ("NuGet:Avalonia.Templates@11.0.10",))],
+        ),
+        ("dotnet new install ./templates/my.nupkg", [ALLOW]),
+        ("python - <<'EOF'\npnpm add zod\nEOF", []),
+        ("bash <<EOF\npnpm add zod\nEOF", [DENY]),
+        ("cat <<EOF | sh\npnpm add zod\nEOF", [DENY]),
+        ("cat <<EOF\ndon't\nEOF\npnpm add zod", [DENY]),
+        ("echo '<<X'\npnpm add zod", [DENY]),
     ],
 )
 def test_bash_commands_are_classified(tmp_path, command, expected):
@@ -103,6 +144,16 @@ def test_bash_commands_are_classified(tmp_path, command, expected):
         ("Install-Module -Name A,B -RequiredVersion 1.0.0", [DENY]),
         ("Set-Location C:\\Users\\me\\web; pnpm install", [DENY]),
         ("& pnpm.cmd install --frozen-lockfile", [LOCKFILE]),
+        (
+            "Install-Module -Scope CurrentUser Pester -RequiredVersion 5.6.1",
+            [("packages", False, ("PSGallery:Pester@5.6.1",))],
+        ),
+        ("Install-Script Get-WindowsAutopilotInfo", [DENY]),
+        ("pwsh -Command 'pnpm add zod'", [DENY]),
+        ("Write-Output 'a; pnpm add zod'", []),
+        ("Write-Output `$`(pnpm add zod`)", []),
+        ("Write-Output (pnpm add zod)", [DENY]),
+        ("$text = @'\npnpm add zod\n'@\npnpm install --frozen-lockfile", [LOCKFILE]),
     ],
 )
 def test_powershell_commands_are_classified(tmp_path, command, expected):
@@ -367,3 +418,45 @@ def test_implicit_restore_without_a_lockfile(tmp_path, command, allowed):
     assert (reason is None) == allowed
     if not allowed:
         assert reason is not None and "first" in reason
+
+
+def test_a_lockfile_that_failed_its_full_check_cannot_be_run(tmp_path):
+    lockfile = place_lockfile(tmp_path, "uv.lock", "uv.lock")
+    store = Store(tmp_path / "home")
+    store.write_failure(lockfile_stamp_key(lockfile), NOW, "x")
+    opener = Router({})
+
+    reason = install_gate.pre_tool_use(
+        "uv run pytest", tmp_path, install_gate.Checker(store, opener, no_sleep, NOW), powershell=False
+    )
+
+    assert reason is not None and "failed the full package check" in reason
+    assert opener.requests == []
+
+
+def test_a_passing_check_clears_the_failure(tmp_path):
+    lockfile = place_lockfile(tmp_path, "uv.lock", "uv.lock")
+    store = Store(tmp_path / "home")
+    store.write_failure(lockfile_stamp_key(lockfile), NOW, "x")
+    store.write_stamp(lockfile_stamp_key(lockfile), NOW, "x")
+
+    reason = install_gate.pre_tool_use(
+        "uv run pytest", tmp_path, install_gate.Checker(store, Router({}), no_sleep, NOW), powershell=False
+    )
+
+    assert reason is None
+
+
+def test_bypass_hint_names_the_guard_beside_the_hook():
+    guard = install_gate.GUARD.split('"')[1]
+
+    assert Path(guard).is_file()
+    assert Path(guard).name == "package_guard.py"
+
+
+def test_main_ignores_a_tool_input_that_is_not_an_object(tmp_path):
+    stdout = io.StringIO()
+
+    code = install_gate.main(io.StringIO(json.dumps({"tool_input": "pnpm add zod"})), stdout, Store(tmp_path))
+
+    assert code == 0 and stdout.getvalue() == ""

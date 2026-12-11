@@ -1,7 +1,8 @@
 """The guard's state folder, `~/.package-guard/`.
 
     config.json              the policy and the trusted packages; built-in defaults apply without it
-    stamps.json              lockfile hashes and package versions that passed, with the time they passed
+    stamps.json              lockfile hashes and package versions that passed, with the time they passed,
+                             and the lockfiles whose full check blocked (`failed:` keys) until they pass
     cache/published.json     publish time per package version, which never changes once set
     cache/osv-vulns.json     OSV severity per advisory id and modified time
 
@@ -28,6 +29,7 @@ Every file is written to a temporary file and renamed, so a crash cannot leave a
 import hashlib
 import json
 import os
+import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from fnmatch import fnmatchcase
@@ -38,6 +40,7 @@ from lockfiles import Package, canonical_ecosystem
 
 DEFAULT_HOME = Path.home() / ".package-guard"
 THRESHOLDS = ("low", "medium", "high", "critical", "never")
+FAILED = "failed:"
 
 
 class ConfigError(ValueError):
@@ -103,9 +106,16 @@ class Config:
         return next((entry for entry in self.trusted if entry.matches(package, today)), None)
 
 
+def check_trust_pattern(name: str) -> None:
+    """Refuse a pattern that trusts every package, or every scope: it would switch the checks off."""
+    if re.split(r"[*?\[]", name, maxsplit=1)[0] in {"", "@"}:
+        raise ConfigError(f"trust pattern {name!r} must start with a package name or a scope, such as @me/*")
+
+
 def parse_trust_entry(raw: object) -> TrustEntry:
     if not isinstance(raw, dict) or not raw.get("name") or not raw.get("ecosystem") or not raw.get("reason"):
         raise ConfigError(f"each trusted entry needs ecosystem, name and reason: {raw!r}")
+    check_trust_pattern(str(raw["name"]))
     try:
         expires = date.fromisoformat(raw["expires"]) if raw.get("expires") else None
         ecosystem = canonical_ecosystem(str(raw["ecosystem"]))
@@ -194,7 +204,15 @@ class Store:
             k: v for k, v in stamps.items() if isinstance(v, dict) and v.get("checked_at", "") >= cutoff.isoformat()
         }
         stamps[key] = {"checked_at": now.isoformat(), "label": label}
+        stamps.pop(FAILED + key, None)
         write_json(self.stamps_path, stamps)
+
+    def write_failure(self, key: str, now: datetime, label: str) -> None:
+        """Remember that a full check of this key blocked, so a malware-only gate does not let it through."""
+        self.write_stamp(FAILED + key, now, label)
+
+    def has_failure(self, key: str) -> bool:
+        return isinstance(self.read_cache(self.stamps_path).get(FAILED + key), dict)
 
 
 def lockfile_stamp_key(path: Path) -> str:

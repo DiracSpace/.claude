@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from guard_helpers import place_lockfile
 from lockfiles import NPM, NUGET, PUB, PYPI, LockfileError, Package, canonical_ecosystem, find_lockfile, read_lockfile
@@ -92,3 +94,15 @@ def test_canonical_ecosystem_accepts_aliases(value, expected):
 def test_canonical_ecosystem_rejects_unknown_names():
     with pytest.raises(LockfileError, match="unknown ecosystem"):
         canonical_ecosystem("cargo")
+
+
+def test_dotnet_tool_manifest_is_found_in_config_and_read(tmp_path):
+    manifest = tmp_path / ".config" / "dotnet-tools.json"
+    manifest.parent.mkdir()
+    tools = {"dotnet-ef": {"version": "8.0.4", "commands": ["dotnet-ef"]}, "broken": {}}
+    manifest.write_text(json.dumps({"version": 1, "isRoot": True, "tools": tools}), encoding="utf-8")
+
+    found = find_lockfile(tmp_path / "src", ("dotnet-tools.json",))
+
+    assert found == manifest
+    assert read_lockfile(manifest) == [Package(NUGET, "dotnet-ef", "8.0.4")]
