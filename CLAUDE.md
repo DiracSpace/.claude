@@ -4,7 +4,7 @@
 
 Use [uv](https://docs.astral.sh/uv/) for everything Python. Never call `pip`, `python -m venv` or a bare `python`.
 
-- Sync the environment: `uv sync`
+- Sync the environment: `uv sync --locked` (the package install gate denies a bare `uv sync`; see `rules/package-installs.md`)
 - Run a script: `uv run path/to/script.py`
 - Add a dependency: `uv add <pkg>`; a dev-only one: `uv add --dev <pkg>`
 - Lint, format and type-check: `uv run ruff check --fix`, `uv run ruff format`, `uv run ty check`
