@@ -187,58 +187,74 @@ def feeds_a_shell(line: str, *, powershell: bool) -> bool:
 def mask_literals(command: str, *, powershell: bool) -> str:
     """Hide what the shell runs nothing from, so splitting the command never reads data as commands.
 
-    That is the inside of single quotes, an escaped character, a PowerShell `@'...'@` here-string,
-    and the body of a here-document, which is dropped unless a shell reads it (`bash <<EOF`,
-    `cat <<EOF | sh`). The scan is one pass, line by line, so an apostrophe inside a body never
-    opens a quote that would hide the commands after it.
+    That is the inside of single quotes, an escaped character, a comment, a PowerShell `@'...'@`
+    here-string, and the body of a here-document, which is dropped unless a shell reads it
+    (`bash <<EOF`, `cat <<EOF | sh`). Quotes and `$(` substitutions are tracked as a stack, because
+    `"$(cat <<'EOF' ... EOF)"` starts a command, and so a here-document, inside double quotes.
+    The scan is one pass, line by line, so an apostrophe inside a body never opens a quote that
+    would hide the commands after it.
     """
     escape = "`" if powershell else "\\"
     output: list[str] = []
-    quote: str | None = None
+    stack: list[str] = []  # open quotes ("'" or '"') and parentheses ("("); empty is plain command text
     lines = command.split("\n")
     index = 0
+    line_start = 0
     while index < len(lines):
         line = lines[index]
         index += 1
-        here_string = powershell and quote is None and line.rstrip()[-2:] in {"@'", '@"'}
+        in_code = not stack or stack[-1] == "("
+        here_string = powershell and in_code and line.rstrip()[-2:] in {"@'", '@"'}
         if here_string:
             line = line.rstrip()[:-2]
-        line_start = len(output)
         escaped = False
-        for char in line:
-            if escaped:
+        comment = False
+        for position, char in enumerate(line):
+            context = stack[-1] if stack else "("
+            previous = line[position - 1] if position else " "
+            if comment or escaped:
                 output.append(MASK.get(char, char))
                 escaped = False
-            elif quote == "'":
-                quote = None if char == "'" else quote
+            elif context == "'":
+                if char == "'":
+                    stack.pop()
                 output.append(char if char == "'" else MASK.get(char, char))
             elif char == escape:
                 escaped = True
                 output.append(char)
-            elif quote == '"':
-                quote = None if char == '"' else quote
+            elif context == '"':
+                if char == '"':
+                    stack.pop()
+                elif char == "(" and previous == "$":
+                    stack.append("(")
                 output.append(MASK["<"] if char == "<" else char)
+            elif char == "#" and previous in " \t;&|(":
+                comment = True
+                output.append(MASK.get(char, char))
             else:
-                quote = char if char in "'\"" else None
+                if char in "'\"(":
+                    stack.append(char)
+                elif char == ")" and stack:
+                    stack.pop()
                 output.append(char)
         if escaped:  # a line continuation joins the next line
             output.append(" ")
             continue
-        if quote is not None:  # a newline inside quotes is part of the text
+        if stack and stack[-1] != "(":  # a newline inside quotes is part of the text
             output.append(MASK["\n"])
             continue
         if here_string:
             end = next((i for i in range(index, len(lines)) if lines[i].startswith(("'@", '"@'))), len(lines))
             index = min(end + 1, len(lines))
-            output.append("\n")
-            continue
-        logical = "".join(output[line_start:])
-        for match in [] if powershell else HEREDOC.finditer(logical):
-            end = next((i for i in range(index, len(lines)) if lines[i].strip() == match[2]), len(lines))
-            if feeds_a_shell(logical, powershell=False):
-                output.append("\n" + mask_literals("\n".join(lines[index:end]), powershell=False))
-            index = min(end + 1, len(lines))
+        else:
+            logical = "".join(output[line_start:])
+            for match in [] if powershell else HEREDOC.finditer(logical):
+                end = next((i for i in range(index, len(lines)) if lines[i].strip() == match[2]), len(lines))
+                if feeds_a_shell(logical, powershell=False):
+                    output.append("\n" + mask_literals("\n".join(lines[index:end]), powershell=False))
+                index = min(end + 1, len(lines))
         output.append("\n")
+        line_start = len(output)
     return "".join(output)
 
 

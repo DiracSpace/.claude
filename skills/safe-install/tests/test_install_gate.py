@@ -126,6 +126,10 @@ MALWARE = ("malware", False, ())
         ("cat <<EOF | sh\npnpm add zod\nEOF", [DENY]),
         ("cat <<EOF\ndon't\nEOF\npnpm add zod", [DENY]),
         ("echo '<<X'\npnpm add zod", [DENY]),
+        ("git commit -m \"$(cat <<'EOF'\nfix: run uv sync\nEOF\n)\"", []),
+        ("git commit -m \"$(cat <<'EOF'\nuv sync\nEOF\n)\" && pnpm add zod", [DENY]),
+        ("# don't\npnpm add zod", [DENY]),
+        ("ls # pnpm add zod", []),
     ],
 )
 def test_bash_commands_are_classified(tmp_path, command, expected):
