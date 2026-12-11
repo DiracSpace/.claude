@@ -1,0 +1,18 @@
+{
+  "id": "GHSA-35jh-r3h4-6jhm",
+  "summary": "Command Injection in lodash",
+  "aliases": [
+    "CVE-2021-23337"
+  ],
+  "modified": "2026-10-17T02:55:38.085813876Z",
+  "database_specific": {
+    "cwe_ids": [
+      "CWE-77",
+      "CWE-94"
+    ],
+    "severity": "HIGH",
+    "github_reviewed": true,
+    "github_reviewed_at": "2021-03-31T23:59:26Z",
+    "nvd_published_at": "2021-02-15T13:15:00Z"
+  }
+}

@@ -1,0 +1,141 @@
+{
+  "coverage": "Vulnerabilities currently indexed by cve.now",
+  "checked": 2,
+  "unsupported": [
+    {
+      "ecosystem": "Pub",
+      "name": "http",
+      "version": "1.2.2",
+      "state": "unsupported_ecosystem",
+      "message": "cve.now does not check the \"Pub\" ecosystem. Accepted ecosystems: npm, pypi, go, crates.io, rubygems, hex, packagist, nuget, maven (aliases such as pip, cargo and gem work too)."
+    }
+  ],
+  "accepted_ecosystems": [
+    "npm",
+    "pypi",
+    "go",
+    "crates.io",
+    "rubygems",
+    "hex",
+    "packagist",
+    "nuget",
+    "maven"
+  ],
+  "notes": [
+    "1 package was not checked: its ecosystem is not supported (see unsupported and accepted_ecosystems). An empty affected list says nothing about it."
+  ],
+  "affected": [
+    {
+      "id": "CVE-2020-28500",
+      "title": "Regular Expression Denial of Service (ReDoS)",
+      "severity": {
+        "cvss": 5.3,
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L/E:P",
+        "source": "cna"
+      },
+      "package": {
+        "ecosystem": "npm",
+        "name": "lodash",
+        "version": "4.17.20"
+      },
+      "rating": "medium",
+      "cves": [
+        "CVE-2020-28500"
+      ],
+      "advisories": [
+        "GHSA-29MW-WPGM-HMR9"
+      ],
+      "matchedBy": [
+        "GHSA-29MW-WPGM-HMR9"
+      ],
+      "malicious": false,
+      "fixed": [
+        "4.17.21"
+      ]
+    },
+    {
+      "id": "CVE-2021-23337",
+      "title": "Command Injection",
+      "severity": {
+        "cvss": 7.2,
+        "vector": "CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:H/I:H/A:H/E:P/RL:U/RC:C",
+        "source": "cna"
+      },
+      "package": {
+        "ecosystem": "npm",
+        "name": "lodash",
+        "version": "4.17.20"
+      },
+      "rating": "high",
+      "cves": [
+        "CVE-2021-23337"
+      ],
+      "advisories": [
+        "GHSA-35JH-R3H4-6JHM"
+      ],
+      "matchedBy": [
+        "GHSA-35JH-R3H4-6JHM"
+      ],
+      "malicious": false,
+      "fixed": [
+        "4.17.21"
+      ]
+    },
+    {
+      "id": "CVE-2026-4800",
+      "title": "lodash vulnerable to Code Injection via `_.template` imports key names",
+      "severity": {
+        "cvss": 8.1,
+        "vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "source": "cna"
+      },
+      "package": {
+        "ecosystem": "npm",
+        "name": "lodash",
+        "version": "4.17.20"
+      },
+      "rating": "high",
+      "cves": [
+        "CVE-2026-4800"
+      ],
+      "advisories": [
+        "GHSA-R5FR-RJXR-66JC"
+      ],
+      "matchedBy": [
+        "GHSA-R5FR-RJXR-66JC"
+      ],
+      "malicious": false,
+      "fixed": [
+        "4.18.0"
+      ]
+    },
+    {
+      "id": "CVE-2025-13465",
+      "title": "Prototype Pollution Vulnerability in Lodash _.unset and _.omit functions",
+      "severity": {
+        "cvss": 6.9,
+        "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:L/VA:L/SC:H/SI:H/SA:H/E:P",
+        "source": "cna"
+      },
+      "package": {
+        "ecosystem": "npm",
+        "name": "lodash",
+        "version": "4.17.20"
+      },
+      "rating": "medium",
+      "cves": [
+        "CVE-2025-13465"
+      ],
+      "advisories": [
+        "GHSA-XXJR-MMJV-4GPG"
+      ],
+      "matchedBy": [
+        "GHSA-XXJR-MMJV-4GPG"
+      ],
+      "malicious": false,
+      "fixed": [
+        "4.17.23"
+      ]
+    }
+  ]
+}

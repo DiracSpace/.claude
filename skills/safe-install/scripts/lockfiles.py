@@ -1,0 +1,214 @@
+"""Read the exact package versions a lockfile pins.
+
+`read_lockfile(path)` picks a parser by file name and returns one `Package` per distinct
+ecosystem, name and version. The standard library has no YAML parser, so pnpm-lock.yaml
+and pubspec.lock are read line by line: only the few keys needed here are understood.
+
+A package that does not come from its ecosystem's public registry (a git, tarball, path
+or link dependency) is returned with `registry=False`. The checkers cannot vouch for it,
+so the policy blocks it unless it is trusted.
+"""
+
+import json
+import re
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+NPM = "npm"
+PYPI = "PyPI"
+PUB = "Pub"
+NUGET = "NuGet"
+PSGALLERY = "PSGallery"
+
+ECOSYSTEMS = (NPM, PYPI, PUB, NUGET, PSGALLERY)
+
+LOCKFILE_NAMES = (
+    "pnpm-lock.yaml",
+    "uv.lock",
+    "pubspec.lock",
+    "packages.lock.json",
+    "project.assets.json",
+)
+
+PUBLIC_NPM_TARBALL = "https://registry.npmjs.org/"
+PEER_SUFFIX = re.compile(r"\(.*\)$")
+
+
+class LockfileError(ValueError):
+    pass
+
+
+@dataclass(frozen=True, order=True)
+class Package:
+    ecosystem: str
+    name: str
+    version: str
+    registry: bool = True
+
+    @property
+    def key(self) -> str:
+        return f"{self.ecosystem}:{self.name}@{self.version}"
+
+
+def canonical_ecosystem(value: str) -> str:
+    for ecosystem in ECOSYSTEMS:
+        if ecosystem.lower() == value.lower():
+            return ecosystem
+    aliases = {"pnpm": NPM, "pypi": PYPI, "pip": PYPI, "uv": PYPI, "dart": PUB, "pub": PUB, "powershell": PSGALLERY}
+    if value.lower() in aliases:
+        return aliases[value.lower()]
+    raise LockfileError(f"unknown ecosystem {value!r}; use one of {', '.join(ECOSYSTEMS)}")
+
+
+def read_lockfile(path: Path) -> list[Package]:
+    parsers = {
+        "pnpm-lock.yaml": parse_pnpm_lock,
+        "uv.lock": parse_uv_lock,
+        "pubspec.lock": parse_pubspec_lock,
+        "packages.lock.json": parse_nuget_lock,
+        "project.assets.json": parse_nuget_assets,
+    }
+    parser = parsers.get(path.name)
+    if parser is None:
+        raise LockfileError(f"{path.name} is not a supported lockfile; expected one of {', '.join(LOCKFILE_NAMES)}")
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except OSError as error:
+        raise LockfileError(f"cannot read {path}: {error.strerror or error}") from None
+    return sorted(set(parser(text)))
+
+
+def find_lockfile(start: Path) -> Path | None:
+    """Return the nearest lockfile in `start` or a parent folder, or None."""
+    for folder in (start, *start.parents):
+        for name in LOCKFILE_NAMES:
+            if name == "project.assets.json":
+                candidate = folder / "obj" / name
+            else:
+                candidate = folder / name
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+def unquote(text: str) -> str:
+    text = text.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "'\"":
+        return text[1:-1]
+    return text
+
+
+def yaml_sections(text: str, section: str) -> dict[str, list[str]]:
+    """Return each two-space key under a top-level `section:` with the lines nested below it."""
+    entries: dict[str, list[str]] = {}
+    inside = False
+    current: list[str] | None = None
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line.startswith(" "):
+            inside = line.rstrip() == f"{section}:"
+            current = None
+            continue
+        if not inside:
+            continue
+        stripped = line.strip()
+        if len(line) - len(line.lstrip(" ")) == 2:
+            # A key can hold colons itself (foo@file:../foo, foo@https://...), so the value starts at ": ".
+            if stripped.endswith(":"):
+                key, value = stripped[:-1], ""
+            else:
+                key, _, value = stripped.partition(": ")
+            current = entries.setdefault(unquote(key), [])
+            if value:
+                current.append(value)
+        elif current is not None:
+            current.append(stripped)
+    return entries
+
+
+def split_name_version(spec: str) -> tuple[str, str]:
+    at = spec.rfind("@")
+    if at <= 0:
+        raise LockfileError(f"cannot read the package key {spec!r}")
+    return spec[:at], spec[at + 1 :]
+
+
+def parse_pnpm_lock(text: str) -> list[Package]:
+    version_line = next((line for line in text.splitlines() if line.startswith("lockfileVersion:")), "")
+    lockfile_version = unquote(version_line.partition(":")[2])
+    if not lockfile_version:
+        raise LockfileError("pnpm-lock.yaml has no lockfileVersion")
+    if int(lockfile_version.split(".")[0]) < 6:
+        raise LockfileError(f"pnpm lockfileVersion {lockfile_version} is too old; run pnpm install --lockfile-only")
+    packages = []
+    for key, body in yaml_sections(text, "packages").items():
+        name, version = split_name_version(PEER_SUFFIX.sub("", key.removeprefix("/")))
+        details = " ".join(body)
+        tarball = re.search(r"tarball:\s*([^,}\s]+)", details)
+        from_registry = (
+            version[:1].isdigit()
+            and "type: git" not in details
+            and "directory:" not in details
+            and (tarball is None or tarball[1].startswith(PUBLIC_NPM_TARBALL))
+        )
+        packages.append(Package(NPM, name, version, from_registry))
+    return packages
+
+
+def parse_uv_lock(text: str) -> list[Package]:
+    try:
+        document = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise LockfileError(f"uv.lock is not valid TOML: {error}") from None
+    packages = []
+    for entry in document.get("package", []):
+        source = entry.get("source", {})
+        if source.keys() & {"virtual", "editable"}:
+            continue
+        packages.append(Package(PYPI, entry["name"], str(entry.get("version", "")), "registry" in source))
+    return packages
+
+
+def parse_pubspec_lock(text: str) -> list[Package]:
+    packages = []
+    for name, body in yaml_sections(text, "packages").items():
+        fields = {}
+        for line in body:
+            key, separator, value = line.partition(": ")
+            if separator:
+                fields[key] = unquote(value)
+        if fields.get("source") == "sdk":
+            continue
+        packages.append(Package(PUB, name, fields.get("version", ""), fields.get("source") == "hosted"))
+    return packages
+
+
+def load_json(text: str, name: str) -> dict:
+    try:
+        return json.loads(text)
+    except ValueError as error:
+        raise LockfileError(f"{name} is not valid JSON: {error}") from None
+
+
+def parse_nuget_lock(text: str) -> list[Package]:
+    document = load_json(text, "packages.lock.json")
+    packages = []
+    for framework in document.get("dependencies", {}).values():
+        for name, entry in framework.items():
+            if entry.get("type") == "Project":
+                continue
+            packages.append(Package(NUGET, name, entry["resolved"]))
+    return packages
+
+
+def parse_nuget_assets(text: str) -> list[Package]:
+    document = load_json(text, "project.assets.json")
+    packages = []
+    for key, entry in document.get("libraries", {}).items():
+        if entry.get("type") != "package":
+            continue
+        name, _, version = key.partition("/")
+        packages.append(Package(NUGET, name, version))
+    return packages

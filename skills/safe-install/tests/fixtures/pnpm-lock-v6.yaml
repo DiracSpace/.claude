@@ -1,0 +1,22 @@
+lockfileVersion: '6.0'
+
+dependencies:
+  is-odd:
+    specifier: 3.0.1
+    version: 3.0.1
+
+packages:
+
+  /is-number@6.0.0:
+    resolution: {integrity: sha512-Wu1V}
+    engines: {node: '>=0.10.0'}
+    dev: false
+
+  /@babel/core@7.24.0(supports-color@8.1.1):
+    resolution: {integrity: sha512-CCCC}
+    dev: true
+
+  /local-thing@file:../local-thing:
+    resolution: {directory: ../local-thing, type: directory}
+    name: local-thing
+    dev: false
