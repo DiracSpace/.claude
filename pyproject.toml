@@ -7,7 +7,7 @@ dependencies = []
 
 [dependency-groups]
 dev = [
-  "pypdf>=7.1.1",
+  "pypdf>=7.2.0",
   "pytest>=9.0.0",
   "ruff>=0.15.0",
   "ty>=0.0.1",
@@ -18,7 +18,7 @@ package = false
 exclude-newer = "7 days"
 
 [tool.pytest.ini_options]
-testpaths = ["dotnet", "finance", ".claude/skills"]
+testpaths = ["dotnet", "finance", "skills", ".claude/skills"]
 addopts = "-p no:cacheprovider"
 
 [tool.ruff]
@@ -32,6 +32,8 @@ select = ["E", "F", "I", "N", "UP", "W"]
 
 [tool.ty.environment]
 python-version = "3.14"
+# Skill scripts import their sibling modules, which Python finds beside the running script.
+extra-paths = ["skills/safe-install/scripts"]
 
 [tool.ty.src]
 exclude = ["dotnet"]

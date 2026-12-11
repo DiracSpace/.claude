@@ -3,7 +3,7 @@
 This repository is the personal `~/.claude` directory. Only configuration is tracked; Claude Code's runtime state is gitignored.
 
 ```
-skills/<skill-name>/           one directory per personal skill, holding a SKILL.md
+skills/<skill-name>/           one directory per personal skill, holding a SKILL.md (safe-install: scripts/ and tests/ beside it)
 .claude/skills/<skill-name>/   skills that only make sense inside this repository
 rules/                         rules loaded into every session
 .claude-plugin/                the plugin marketplace manifest

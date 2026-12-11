@@ -16,6 +16,7 @@ This repository is public, so these files hold patterns and folder names only. D
 | Path | What | Synced by claude-sync? |
 | --- | --- | --- |
 | `rules/` | Short instructions loaded in every session (table below) | Yes, to `~/.claude/rules/external/diracspace/` |
+| `skills/` | Personal skills, such as `safe-install` | Yes, to `~/.claude/skills/` |
 | `docs/<world>/architecture/` | Architecture overviews and glossaries, read on demand | Mirrored to `~/.claude/external/DiracSpace/.claude/docs/` |
 | `agents/` | Subagent definitions with "use when" triggers | No. Copy them to `~/.claude/agents/` by hand. |
 
@@ -27,6 +28,7 @@ This repository is public, so these files hold patterns and folder names only. D
 | `terminology.md` | Ask on ambiguous terms, restate loose ones, propose new glossary entries |
 | `delegation.md` | Which subagent and model to use, so reading stays cheap |
 | `edwire/components.md` | Application vs HttpAggregator vs gRPC Service vs Package vs Job vs Infra |
+| `package-installs.md` | Resolve, check for malware, CVEs and too-new versions, then install from the frozen lockfile |
 
 They reach `~/.claude` through `claude-sync`, a small CLI kept in my Personal-Vault under `Scripts/claude_sync`:
 
@@ -89,7 +91,7 @@ Requires [uv](https://docs.astral.sh/uv/getting-started/installation/). uv insta
 ```bash
 git clone git@github.com:DiracSpace/.claude.git ~/.claude
 cd ~/.claude
-uv sync
+uv sync --locked
 ```
 
 ## Adding a skill
@@ -106,6 +108,21 @@ uv run pytest             # test (includes the dotnet plugin)
 ```
 
 Dependencies resolve to releases at least seven days old (`exclude-newer` in `pyproject.toml`).
+
+## Safe installs
+
+`skills/safe-install/` keeps packages that nobody has checked yet off this machine. Supply-chain malware usually ships as a fresh release of a trusted package, so a version is installed only when it is at least 7 days old, has no malware advisory and has no high or critical CVE. Advisories come from [cve.now](https://cve.now/agents.md), with [OSV](https://osv.dev) as fallback; publish dates come from each registry.
+
+| Piece | What it does |
+| --- | --- |
+| `/safe-install [packages]` | pnpm flow: resolve with `--lockfile-only`, check, `pnpm install --frozen-lockfile` |
+| `scripts/package_guard.py` | The checker: `check <lockfile>`, `check-package <eco> <name> <version>`, `trust` |
+| `scripts/install_gate.py` | PreToolUse and PostToolUse hook: denies unsafe install commands, checks lockfiles after a resolve |
+| `rules/package-installs.md` | The same process for uv, Dart, NuGet and PowerShell |
+
+Lockfiles: `pnpm-lock.yaml`, `uv.lock`, `pubspec.lock`, `packages.lock.json`, `obj/project.assets.json`, `.config/dotnet-tools.json`. The policy and the packages you trust (your own, a private feed) live in `~/.package-guard/config.json`; see `scripts/store.py`. Malware is never bypassable.
+
+`settings.json` is never committed: Claude Code writes to it, and it holds machine paths and plugin names. Each machine runs `package_guard.py setup` once. It registers the hook (keeping the rest of the file) and sets pnpm's own `minimumReleaseAge` from the same cooldown. Commands that restore packages as a side effect (`uv run`, `dotnet build`, `flutter run`...) get a malware-only check.
 
 ## Plugins
 
