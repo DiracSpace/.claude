@@ -1,0 +1,299 @@
+import io
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import install_gate
+import pytest
+from guard_helpers import Router, no_sleep, place_lockfile
+from lockfiles import PYPI, Package
+from store import Store, lockfile_stamp_key, package_stamp_key
+
+NOW = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
+OLD = "2024-01-01T00:00:00Z"
+
+
+def actions(command: str, cwd: Path, *, powershell: bool = False) -> list[tuple]:
+    return [
+        (gate.action, gate.post_check, tuple(p.key for p in gate.packages))
+        for gate in install_gate.gates(command, cwd, powershell=powershell)
+    ]
+
+
+ALLOW = ("allow", False, ())
+RESOLVE = ("allow", True, ())
+LOCKFILE = ("lockfile", False, ())
+DENY = ("deny", False, ())
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("git status", []),
+        ("pnpm --version", [ALLOW]),
+        ("pnpm run build", [ALLOW]),
+        ("pnpm", [DENY]),
+        ("pnpm install", [DENY]),
+        ("pnpm i --frozen-lockfile", [LOCKFILE]),
+        ("pnpm add zod", [DENY]),
+        ("pnpm add zod -D --lockfile-only", [RESOLVE]),
+        ("pnpm -C web install --lockfile-only", [RESOLVE]),
+        ("pnpm update --lockfile-only", [RESOLVE]),
+        ("pnpm add -g typescript", [DENY]),
+        ("pnpm add -g typescript@5.4.5", [("packages", False, ("npm:typescript@5.4.5",))]),
+        ("pnpm dlx create-vite", [DENY]),
+        ("pnpm dlx create-vite@5.2.0 app", [("packages", False, ("npm:create-vite@5.2.0",))]),
+        ("npx cowsay", [DENY]),
+        ("npx @scope/tool@1.0.0", [("packages", False, ("npm:@scope/tool@1.0.0",))]),
+        ("npm install", [DENY]),
+        ("npm ci", [DENY]),
+        ("npm test", [ALLOW]),
+        ("yarn add react", [DENY]),
+        ("uv lock", [RESOLVE]),
+        ("uv add httpx --no-sync", [RESOLVE]),
+        ("uv add httpx", [DENY]),
+        ("uv sync", [DENY]),
+        ("uv sync --locked", [LOCKFILE]),
+        ("uv run pytest", [ALLOW]),
+        ("uv run --script ~/.claude/skills/safe-install/scripts/package_guard.py check uv.lock", []),
+        ("uv pip install requests", [DENY]),
+        ("uv pip install requests==2.32.3", [("packages", False, ("PyPI:requests@2.32.3",))]),
+        ("uv pip install -r requirements.txt", [DENY]),
+        ("pip install 'black[d]==24.4.2'", [("packages", False, ("PyPI:black@24.4.2",))]),
+        ("python -m pip install rich", [DENY]),
+        ("uvx ruff check", [DENY]),
+        ("uvx ruff@0.6.0 check", [("packages", False, ("PyPI:ruff@0.6.0",))]),
+        ("uvx --from httpie==3.2.2 http", [("packages", False, ("PyPI:httpie@3.2.2",))]),
+        ("uv tool install ruff", [DENY]),
+        ("pipx install poetry==1.8.3", [("packages", False, ("PyPI:poetry@1.8.3",))]),
+        ("dart pub get", [RESOLVE]),
+        ("flutter pub add http", [RESOLVE]),
+        ("dart pub global activate fvm", [DENY]),
+        ("dart pub global activate fvm 3.1.0", [("packages", False, ("Pub:fvm@3.1.0",))]),
+        ("dotnet restore", [RESOLVE]),
+        ("dotnet add package Serilog", [RESOLVE]),
+        ("dotnet add src/Api.csproj package Serilog", [RESOLVE]),
+        ("dotnet build", [ALLOW]),
+        ("dotnet tool install -g dotnet-ef", [DENY]),
+        ("dotnet tool install -g dotnet-ef --version 8.0.4", [("packages", False, ("NuGet:dotnet-ef@8.0.4",))]),
+        ("cd web && pnpm add zod && pnpm install --frozen-lockfile", [DENY, LOCKFILE]),
+        ("echo hi | pnpm install", [DENY]),
+    ],
+)
+def test_bash_commands_are_classified(tmp_path, command, expected):
+    assert actions(command, tmp_path) == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("Install-Module PSReadLine", [DENY]),
+        (
+            "Install-Module -Name PSReadLine -RequiredVersion 2.3.6 -Scope CurrentUser",
+            [("packages", False, ("PSGallery:PSReadLine@2.3.6",))],
+        ),
+        ("Install-PSResource -Name Pester -Version 5.6.1", [("packages", False, ("PSGallery:Pester@5.6.1",))]),
+        ("Install-Module -Name A,B -RequiredVersion 1.0.0", [DENY]),
+        ("Set-Location C:\\Users\\me\\web; pnpm install", [DENY]),
+        ("& pnpm.cmd install --frozen-lockfile", [LOCKFILE]),
+    ],
+)
+def test_powershell_commands_are_classified(tmp_path, command, expected):
+    assert actions(command, tmp_path, powershell=True) == expected
+
+
+def test_cd_changes_the_folder_the_lockfile_is_looked_for_in(tmp_path):
+    (tmp_path / "web").mkdir()
+
+    gate = install_gate.gates("cd web && pnpm install --frozen-lockfile", tmp_path)[0]
+    powershell_gate = install_gate.gates(
+        f"Set-Location {tmp_path}\\web; pnpm install --frozen-lockfile", Path.home(), powershell=True
+    )[0]
+
+    assert gate.folder == (tmp_path / "web").resolve()
+    assert powershell_gate.folder == (tmp_path / "web").resolve()
+
+
+def checker(tmp_path: Path, opener: Router) -> install_gate.Checker:
+    return install_gate.Checker(Store(tmp_path / "home"), opener, no_sleep, NOW)
+
+
+def clean_npm(tmp_path: Path) -> Router:
+    return Router(
+        {
+            "cve.now": {"affected": [], "checked": 1},
+            "registry.npmjs.org": lambda request: {
+                "time": {v: OLD for v in ("20.11.0", "6.0.0", "3.0.1", "5.26.5", "18.2.0")}
+            },
+        }
+    )
+
+
+def project(tmp_path: Path) -> Path:
+    folder = tmp_path / "web"
+    place_lockfile(folder, "pnpm-lock-v9.yaml", "pnpm-lock.yaml")
+    return folder
+
+
+def trust_non_registry(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    trusted = [{"ecosystem": "npm", "name": name, "reason": "test"} for name in ("forked", "private-lib")]
+    (home / "config.json").write_text(json.dumps({"trusted": trusted}), encoding="utf-8")
+
+
+def test_frozen_install_without_a_stamp_runs_the_check_and_passes(tmp_path):
+    folder = project(tmp_path)
+    trust_non_registry(tmp_path)
+    gate_checker = checker(tmp_path, clean_npm(tmp_path))
+
+    reason = install_gate.pre_tool_use("pnpm install --frozen-lockfile", folder, gate_checker, powershell=False)
+
+    assert reason is None
+    assert gate_checker.store.has_valid_stamp(lockfile_stamp_key(folder / "pnpm-lock.yaml"), NOW, 24)
+
+
+def test_frozen_install_with_a_fresh_stamp_sends_nothing(tmp_path):
+    folder = project(tmp_path)
+    store = Store(tmp_path / "home")
+    store.write_stamp(lockfile_stamp_key(folder / "pnpm-lock.yaml"), NOW, "x")
+    opener = Router({})
+
+    reason = install_gate.pre_tool_use(
+        "pnpm install --frozen-lockfile",
+        folder / "src",
+        install_gate.Checker(store, opener, no_sleep, NOW),
+        powershell=False,
+    )
+
+    assert reason is None
+    assert opener.requests == []
+
+
+def test_frozen_install_is_denied_with_the_findings(tmp_path):
+    folder = project(tmp_path)
+
+    reason = install_gate.pre_tool_use(
+        "pnpm install --frozen-lockfile", folder, checker(tmp_path, clean_npm(tmp_path)), powershell=False
+    )
+
+    assert reason is not None
+    assert "not from a public registry npm:private-lib@2.0.0" in reason
+    assert "Malware is never bypassed" in reason
+
+
+def test_frozen_install_without_a_lockfile_is_denied(tmp_path):
+    reason = install_gate.pre_tool_use("uv sync --locked", tmp_path, checker(tmp_path, Router({})), powershell=False)
+
+    assert reason is not None and "No uv.lock found" in reason
+
+
+def test_pinned_tool_with_a_fresh_stamp_runs(tmp_path):
+    store = Store(tmp_path / "home")
+    store.write_stamp(package_stamp_key(Package(PYPI, "ruff", "0.6.0")), NOW, "x")
+
+    reason = install_gate.pre_tool_use(
+        "uvx ruff@0.6.0 check", tmp_path, install_gate.Checker(store, Router({}), no_sleep, NOW), powershell=False
+    )
+
+    assert reason is None
+
+
+def test_post_tool_use_reports_a_passing_lockfile(tmp_path):
+    folder = project(tmp_path)
+    trust_non_registry(tmp_path)
+
+    outcome = install_gate.post_tool_use(
+        "pnpm add zod --lockfile-only", folder, checker(tmp_path, clean_npm(tmp_path)), powershell=False
+    )
+
+    assert outcome is not None
+    blocked, message = outcome
+    assert not blocked and "passed the package check" in message
+
+
+def test_post_tool_use_checks_every_nuget_project_and_asks_to_revert(tmp_path):
+    place_lockfile(tmp_path, "project.assets.json", "src/Api/obj/project.assets.json")
+    place_lockfile(tmp_path, "project.assets.json", "src/Core/obj/project.assets.json")
+    opener = Router(
+        {
+            "cve.now": {
+                "affected": [
+                    {
+                        "id": "MAL-9",
+                        "malicious": True,
+                        "package": {"ecosystem": "nuget", "name": "Newtonsoft.Json", "version": "13.0.3"},
+                    }
+                ]
+            },
+            "api.nuget.org": {"items": [{"items": [{"catalogEntry": {"version": "13.0.3", "published": OLD}}]}]},
+        }
+    )
+
+    outcome = install_gate.post_tool_use("dotnet restore", tmp_path, checker(tmp_path, opener), powershell=False)
+
+    assert outcome is not None
+    blocked, message = outcome
+    assert blocked
+    assert message.count("MALWARE") == 2
+    assert "Revert this change before any build" in message
+
+
+def run_hook(event: dict, store: Store, opener: Router) -> dict | None:
+    stdout = io.StringIO()
+    install_gate.main(io.StringIO(json.dumps(event)), stdout, store, opener, no_sleep, NOW)
+    return json.loads(stdout.getvalue()) if stdout.getvalue() else None
+
+
+def test_main_is_silent_for_unrelated_commands(tmp_path):
+    event = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "cwd": str(tmp_path),
+        "tool_input": {"command": "ls -la"},
+    }
+
+    assert run_hook(event, Store(tmp_path / "home"), Router({})) is None
+
+
+def test_main_denies_an_unsafe_install(tmp_path):
+    event = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "cwd": str(tmp_path),
+        "tool_input": {"command": "pnpm add zod"},
+    }
+
+    output = run_hook(event, Store(tmp_path / "home"), Router({}))
+
+    assert output is not None
+    assert output["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert "--lockfile-only" in output["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+def test_main_denies_when_the_gate_itself_fails(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "config.json").write_text("{not json", encoding="utf-8")
+    store = Store(home)
+    store.write_stamp("unused", NOW, "x")
+    place_lockfile(tmp_path, "uv.lock", "uv.lock")
+    event = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "cwd": str(tmp_path),
+        "tool_input": {"command": "uv sync --locked"},
+    }
+
+    output = run_hook(event, store, Router({}))
+
+    assert output is not None
+    assert output["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert "could not check this command" in output["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+def test_main_ignores_input_that_is_not_json(tmp_path):
+    stdout = io.StringIO()
+
+    assert install_gate.main(io.StringIO("not json"), stdout, Store(tmp_path), Router({}), no_sleep, NOW) == 0
+    assert stdout.getvalue() == ""
