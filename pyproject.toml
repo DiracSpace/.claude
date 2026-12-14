@@ -18,14 +18,16 @@ package = false
 exclude-newer = "7 days"
 
 [tool.pytest.ini_options]
-testpaths = ["dotnet", "finance", "skills", ".claude/skills"]
+testpaths = ["dotnet", "finance", "skills", ".claude/skills", "work"]
 addopts = "-p no:cacheprovider"
 
 [tool.ruff]
 line-length = 120
 target-version = "py314"
 # dotnet/ is synced from upstream by the skills-update skill; local edits would be overwritten.
-extend-exclude = ["dotnet"]
+# work/skills/incident-investigate runs on Python 3.10+ with nothing installed, so it keeps its own style:
+# formatting it for 3.14 would break it on the older Pythons it documents.
+extend-exclude = ["dotnet", "work/skills/incident-investigate"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "UP", "W"]
@@ -36,4 +38,4 @@ python-version = "3.14"
 extra-paths = ["skills/safe-install/scripts", "skills/repo-world/scripts"]
 
 [tool.ty.src]
-exclude = ["dotnet"]
+exclude = ["dotnet", "work/skills/incident-investigate"]

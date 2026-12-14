@@ -20,6 +20,14 @@
       "author": {
         "name": "DiracSpace"
       }
+    },
+    {
+      "name": "work",
+      "source": "./work",
+      "description": "Work-world (EdWire / EdGraph) skills, such as incident-investigate. Each refuses to run outside the work world.",
+      "author": {
+        "name": "DiracSpace"
+      }
     }
   ]
 }

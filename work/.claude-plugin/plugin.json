@@ -1,0 +1,8 @@
+{
+  "name": "work",
+  "description": "Work-world (EdWire / EdGraph) skills. Each refuses to run in a repository outside the work world.",
+  "version": "0.1.0",
+  "author": {
+    "name": "DiracSpace"
+  }
+}
