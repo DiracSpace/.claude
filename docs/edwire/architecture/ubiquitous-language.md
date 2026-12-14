@@ -18,6 +18,22 @@ Canonical terms for the EdWire world. The rules for using this glossary are in `
 | **Job** | A unit of batch work run by UJF | `Jobs` projects; `eg-platform-jobs-python` | A Kafka consumer | worker, workflow, task |
 | **Outbox** | The pattern where a service saves its domain events with its data, then publishes them to Kafka | `EdGraph.Services.Domain.MongoOutbox` | Webhooks | events, CDC |
 
+## Standards versus EdWire's own products
+
+EdWire's own products and the standards they relate to share names and are easy to confuse. In each pair below, the first is **EdWire's proprietary code** and the second is the **standard or certified implementation**. A finding about one says nothing about the other.
+
+| Proprietary (EdWire's own) | Standard / certified implementation | Relationship |
+| --- | --- | --- |
+| **IMS Admin**: wrapper that handles, automates the provisioning of, and fronts access to OneRoster. Product with its own Application, HttpAggregator controllers and `EG.Services.IMSAdmin` | **OneRoster API**: the IMS Global OneRoster v1.1 implementation EdWire is certified for. Code: `backend/IMS.OneRoster.Api` | IMS Admin manages and gateways to the OneRoster API. It is not the OneRoster API and is not itself certified |
+| **Ed-Fi Admin**: proprietary API that handles Ed-Fi instances. Code: `backend/EG.Services.EdFiAdmin/src` | **Ed-Fi ODS/API** (and DMS): the Ed-Fi standard code that EdWire hosts | An Ed-Fi Admin instance or connection is a pointer to a hosted Ed-Fi API. It holds no Ed-Fi standard logic |
+
+| Term | Meaning | Where it lives | Not to be confused with | Aliases |
+| --- | --- | --- | --- | --- |
+| **OneRoster API** | The certified IMS Global OneRoster v1.1 provider API. EdWire has initial v1.1 support and is a certified provider ([IMS Global certification](https://site.imsglobal.org/certifications/edwire-inc)) | `backend/IMS.OneRoster.Api` | IMS Admin (the proprietary wrapper around it) | OneRoster |
+| **IMS Admin** | EdWire's proprietary product that handles, automates the provisioning of, and acts as the gateway to OneRoster | `EG.Services.IMSAdmin`, plus its HttpAggregator controllers and Application | OneRoster API (the certified code); IMS Global (the standards body, which is where "IMS" comes from) | — |
+| **Ed-Fi Admin** | EdWire's proprietary product that manages Ed-Fi instances and connections, which point to the Ed-Fi APIs EdWire hosts | `backend/EG.Services.EdFiAdmin/src` | Ed-Fi ODS/API (the hosted standard code) | — |
+| **Ed-Fi ODS/API** | The Ed-Fi standard implementation that EdWire hosts. Its code is Ed-Fi's, not EdWire's | Hosted by EdWire (unverified: exact repository and configuration location to confirm) | Ed-Fi Admin | ODS |
+
 ## Products and their entities
 
 | Term | Context | Meaning | Where it lives | Not to be confused with | Aliases |

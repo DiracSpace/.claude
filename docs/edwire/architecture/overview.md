@@ -42,6 +42,13 @@ Each product usually spans one Application, controllers in one or more HttpAggre
 
 The same word can mean different things in two products. Check `ubiquitous-language.md`.
 
+## Standards and certification
+
+- **OneRoster.** EdWire has initial IMS Global OneRoster v1.1 support and is a certified provider: <https://site.imsglobal.org/certifications/edwire-inc>. The certified code is the **OneRoster API**, `backend/IMS.OneRoster.Api`.
+- **IMS Admin is not the OneRoster API.** IMS Admin is EdWire's proprietary wrapper: it handles OneRoster, automates its provisioning and is the gateway to it. Look in `IMS.OneRoster.Api` for anything about OneRoster conformance, and in `EG.Services.IMSAdmin` for how EdWire manages it (unverified: confirm against the code).
+- **Ed-Fi works the same way.** Ed-Fi Admin (`backend/EG.Services.EdFiAdmin/src`) is proprietary. Its instances are pointers to the Ed-Fi APIs EdWire hosts, and those APIs hold the real Ed-Fi standard code.
+- **Rule of thumb.** The `*Admin` products are EdWire's own; the standard they manage is separate code with its own behavior.
+
 ## Topic docs
 
 - **`request-flow.md`:** how a request travels from browser to database.
