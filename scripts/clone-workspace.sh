@@ -11,6 +11,10 @@
 # Existing folders are skipped, never overwritten. URLs are used exactly as written, so the SSH host
 # alias in each URL (github-edwire, github-diracspace) picks the account and key.
 #
+# Every listed folder, new or existing, then gets its world and git identity in its local git config
+# from Personal-Vault/Workspace/worlds.env (skills/repo-world; needs uv). Only missing keys are set,
+# so a re-run backfills older clones; a key that holds another value is reported, never changed.
+#
 # Usage: clone-workspace.sh [--root DIR] [--list-file FILE] [--jobs N] [--dry-run]
 
 set -euo pipefail
@@ -27,7 +31,7 @@ list_file=''
 jobs=4
 dry_run=0
 
-usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -66,6 +70,28 @@ case "$(uname -s)" in
 esac
 
 vault_path="$root/Personal-Vault"
+stamp_script="$(cd "$(dirname "$0")/.." && pwd)/skills/repo-world/scripts/repo_world.py"
+worlds_file="$vault_path/Workspace/worlds.env"
+can_stamp=1
+if ! command -v uv >/dev/null; then
+  can_stamp=0
+  echo "warning: uv is not installed, so the clones get no world or git identity. Install uv and run this script again." >&2
+fi
+
+# Prints the stamp's one-line summary for the results table; conflicts go to stderr as warnings.
+stamp_world() {
+  local dest="$1" world="$2" output
+  [[ $can_stamp -eq 1 && -d "$dest" ]] || return 0
+  local args=(run --quiet --script "$stamp_script" stamp "$dest" --world "$world" --worlds-file "$worlds_file")
+  if [[ $dry_run -eq 1 ]]; then args+=(--dry-run); fi
+  if ! output="$(uv "${args[@]}" 2>&1)"; then
+    echo "world: $(tail -n 1 <<<"$output")"
+    return 0
+  fi
+  grep '^conflict ' <<<"$output" | sed "s|^|warning: $dest: |" >&2 || true
+  tail -n 1 <<<"$output"
+}
+
 if [[ -d "$vault_path" ]]; then
   echo "Personal-Vault already at $vault_path"
 elif [[ $dry_run -eq 1 ]]; then
@@ -74,6 +100,11 @@ else
   mkdir -p "$root"
   git clone "$VAULT_URL" "$vault_path"
 fi
+if [[ $can_stamp -eq 1 && ! -f "$worlds_file" ]]; then
+  echo "warning: no worlds file at $worlds_file, so the clones get no git identity. Create it from skills/repo-world/worlds.example.env." >&2
+fi
+vault_summary="$(stamp_world "$vault_path" vault)"
+if [[ -n "$vault_summary" ]]; then echo "Personal-Vault: $vault_summary"; fi
 
 list_file="${list_file:-$vault_path/Workspace/repos.txt}"
 if [[ ! -f "$list_file" ]]; then
@@ -142,6 +173,22 @@ while IFS= read -r raw_line || [[ -n "$raw_line" ]]; do
     clone_one "$url" "$folder" "$count" "$section" &
   fi
 done < "$list_file"
+wait
+
+stamp_result() {
+  local result="$1" status folder detail summary
+  IFS=$'\t' read -r status folder detail < "$result"
+  if [[ "$status" == failed ]]; then return 0; fi
+  summary="$(stamp_world "$root/$folder" "${folder%%/*}")"
+  if [[ -n "$summary" ]]; then detail="${detail:+$detail; }$summary"; fi
+  printf '%s\t%s\t%s\n' "$status" "$folder" "$detail" > "$result"
+}
+
+for result in "$results_dir"/*; do
+  [[ -e "$result" ]] || continue
+  while [[ $(jobs -rp | wc -l) -ge $jobs ]]; do wait -n || true; done
+  stamp_result "$result" &
+done
 wait
 
 if compgen -G "$results_dir/*" >/dev/null; then

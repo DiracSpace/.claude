@@ -14,6 +14,10 @@
     Existing folders are skipped, never overwritten. URLs are used exactly as written, so the SSH host
     alias in each URL (github-edwire, github-diracspace) picks the account and key.
 
+    Every listed folder, new or existing, then gets its world and git identity in its local git config
+    from Personal-Vault/Workspace/worlds.env (skills/repo-world; needs uv). Only missing keys are set,
+    so a re-run backfills older clones; a key that holds another value is reported, never changed.
+
     List file format (see repos.example.txt):
         [work]
         git@github-edwire:Owner/repo.git
@@ -64,6 +68,7 @@ function Read-RepoList([string] $Path) {
         [pscustomobject]@{
             Url         = $url
             Section     = $section
+            World       = $SectionFolders[$section]
             Destination = Join-Path $Root $SectionFolders[$section] $folder
         }
     }
@@ -79,9 +84,28 @@ function Test-WindowsOpenSsh {
     }
 }
 
+function Set-RepoWorld([string] $Destination, [string] $World, [string] $StampScript, [string] $WorldsFile, [bool] $DryRun) {
+    # Returns the stamp's one-line summary for the results table; conflicts surface as warnings.
+    # Self-contained, because the parallel stamping below re-creates it in each runspace.
+    if (-not (Test-Path -LiteralPath $Destination)) { return '' }
+    $arguments = @('run', '--quiet', '--script', $StampScript, 'stamp', $Destination, '--world', $World, '--worlds-file', $WorldsFile)
+    if ($DryRun) { $arguments += '--dry-run' }
+    $output = @(uv @arguments 2>&1 | ForEach-Object { "$_" })
+    if ($LASTEXITCODE -ne 0) { return "world: $($output | Select-Object -Last 1)" }
+    $output | Where-Object { $_ -like 'conflict *' } | ForEach-Object { Write-Warning "${Destination}: $_" }
+    $output | Select-Object -Last 1
+}
+
 Test-WindowsOpenSsh
 
 $vaultPath = Join-Path $Root 'Personal-Vault'
+$stampScript = Join-Path $PSScriptRoot '..' 'skills' 'repo-world' 'scripts' 'repo_world.py'
+$worldsFile = Join-Path $vaultPath 'Workspace' 'worlds.env'
+$canStamp = [bool](Get-Command uv -ErrorAction SilentlyContinue)
+if (-not $canStamp) {
+    Write-Warning 'uv is not installed, so the clones get no world or git identity. Install uv and run this script again.'
+}
+
 if (Test-Path -LiteralPath $vaultPath) {
     Write-Host "Personal-Vault already at $vaultPath"
 }
@@ -89,6 +113,13 @@ elseif ($PSCmdlet.ShouldProcess($vaultPath, "git clone $VaultUrl")) {
     New-Item -ItemType Directory -Force -Path $Root | Out-Null
     git clone $VaultUrl $vaultPath
     if ($LASTEXITCODE -ne 0) { throw "Cloning Personal-Vault failed (exit $LASTEXITCODE)." }
+}
+if ($canStamp) {
+    if (-not (Test-Path -LiteralPath $worldsFile)) {
+        Write-Warning "No worlds file at $worldsFile, so the clones get no git identity. Create it from skills/repo-world/worlds.example.env."
+    }
+    $vaultSummary = Set-RepoWorld $vaultPath 'vault' $stampScript $worldsFile ([bool] $WhatIfPreference)
+    if ($vaultSummary) { Write-Host "Personal-Vault: $vaultSummary" }
 }
 
 if (-not $ListFile) { $ListFile = Join-Path $vaultPath 'Workspace' 'repos.txt' }
@@ -104,7 +135,7 @@ $skipped = [System.Collections.Generic.List[object]]::new()
 $pending = [System.Collections.Generic.List[object]]::new()
 foreach ($repo in Read-RepoList $ListFile) {
     if (Test-Path -LiteralPath $repo.Destination) {
-        $skipped.Add([pscustomobject]@{ Status = 'skipped'; Destination = $repo.Destination; Detail = 'folder exists' })
+        $skipped.Add([pscustomobject]@{ Status = 'skipped'; Destination = $repo.Destination; World = $repo.World; Detail = 'folder exists' })
     }
     elseif ($PSCmdlet.ShouldProcess($repo.Destination, "git clone $($repo.Url)")) {
         $pending.Add($repo)
@@ -117,7 +148,7 @@ $cloned = $pending | ForEach-Object -ThrottleLimit $ThrottleLimit -Parallel {
     New-Item -ItemType Directory -Force -Path (Split-Path $_.Destination) | Out-Null
     $output = git clone --quiet $_.Url $_.Destination 2>&1
     if ($LASTEXITCODE -ne 0) {
-        return [pscustomobject]@{ Status = 'failed'; Destination = $_.Destination; Detail = "$($output | Select-Object -Last 1)".Trim() }
+        return [pscustomobject]@{ Status = 'failed'; Destination = $_.Destination; World = $_.World; Detail = "$($output | Select-Object -Last 1)".Trim() }
     }
 
     # A repo that ships its own .worktreeinclude keeps it; otherwise install the world's template, excluded so it is never committed.
@@ -131,10 +162,20 @@ $cloned = $pending | ForEach-Object -ThrottleLimit $ThrottleLimit -Parallel {
         Copy-Item -LiteralPath $template -Destination $target
         $detail = "+ $($_.Section) .worktreeinclude"
     }
-    [pscustomobject]@{ Status = 'cloned'; Destination = $_.Destination; Detail = $detail }
+    [pscustomobject]@{ Status = 'cloned'; Destination = $_.Destination; World = $_.World; Detail = $detail }
 }
 
 $results = @($skipped) + @($cloned) | Where-Object { $_ }
+if ($canStamp) {
+    $setRepoWorld = ${function:Set-RepoWorld}.ToString()
+    $dryRun = [bool] $WhatIfPreference
+    $results | Where-Object Status -ne 'failed' | ForEach-Object -ThrottleLimit $ThrottleLimit -Parallel {
+        ${function:Set-RepoWorld} = $using:setRepoWorld
+        $result = $_
+        $summary = Set-RepoWorld $result.Destination $result.World $using:stampScript $using:worldsFile $using:dryRun
+        $result.Detail = (@($result.Detail, $summary) | Where-Object { $_ }) -join '; '
+    }
+}
 if ($results) {
     $results |
         Sort-Object Status, Destination |

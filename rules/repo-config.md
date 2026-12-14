@@ -1,0 +1,21 @@
+# Repository config
+
+Each clone keeps its own facts in its local git config (`git config --local`, stored in `.git/config` and never committed). The `repo-world` skill writes them from the private worlds file, `~/Documents/Personal-Vault/Workspace/worlds.env`. The clone scripts write them too. The SessionStart hook prints them at the start of each session. Without the hook, read them with `git config --get-regexp '^claude\.'`.
+
+| Key | Holds | Use it for |
+| --- | --- | --- |
+| `claude.world` | `edwire`, `constelutions`, `personal` or `vault` | The world, ahead of folder and remote (`workspaces.md`) |
+| `claude.github-account` | A `gh` account, such as `DiracSpace` (optional) | Every `gh` call in this repository |
+| `claude.ticket-context` | `<namespace>[/<product>]` (optional) | The ticket-* skills, when the session has no ticket context |
+| `user.name`, `user.email` | The world's commit identity (required) | Commits |
+
+## How to use them
+
+- **gh.** Run each call as the repository's account: `GH_TOKEN=$(gh auth token --user <account>) gh ...` in bash, or `$env:GH_TOKEN = gh auth token --user <account>; gh ...` in PowerShell. Never `gh auth switch`: it changes the account for every shell on the machine.
+- **Tickets.** With no context set for the session, pass `claude.ticket-context` to `ticket-context` before the first ticket-* skill, and say so.
+- **Identity.** When a commit fails with `Author identity unknown`, or the hook says `user.email` does not come from the repository, run `/repo-world`. Never invent a name or email, and never write `--global`: one global identity is wrong for at least one world.
+- **Writes ask first.** Setting any key shows the exact `git config --local` command and waits for a yes.
+
+## Adding a key
+
+A new fact worth keeping per repository becomes a `claude.<name>` key, lowercase with hyphens. Add it to the table above first, so that this repository tracks what the key means. Then add its `<WORLD>_<NAME>` variable to `WORLD_KEYS` in `skills/repo-world/scripts/repo_world.py` and to `worlds.example.env`. Add it to `REQUIRED_KEYS` only when work fails without it. Real values belong in the worlds file, never in this repository.

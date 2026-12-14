@@ -22,7 +22,8 @@ This repository is public, so these files hold patterns and folder names only. D
 
 | Rule | Teaches |
 | --- | --- |
-| `workspaces.md` | Folder or git remote → world; ask when unclear; where the docs and private notes are |
+| `workspaces.md` | Repository config, folder or git remote → world; ask when unclear; where the docs and private notes are |
+| `repo-config.md` | The `claude.*` keys in each clone's local git config, and how `gh`, tickets and commits use them |
 | `how-to-investigate.md` | World → component → code → configuration → data → git history last |
 | `git-investigation.md` | Scoped history searches, only after current behavior is known |
 | `terminology.md` | Ask on ambiguous terms, restate loose ones, propose new glossary entries |
@@ -83,6 +84,28 @@ Put those in `Personal-Vault/EdWire/Architecture/`.
 - **Lists.** The lists are read from `Personal-Vault/Workspace/repos.txt`, which stays private. `scripts/repos.example.txt` shows the format.
 - **SSH.** Each URL's SSH host alias picks the GitHub account, and the keys come from the Bitwarden SSH agent. On Windows, git must use Windows OpenSSH, and the script warns if it doesn't.
 - **`.worktreeinclude`.** Each fresh clone without one gets the matching template from `scripts/worktreeinclude/`, hidden through `.git/info/exclude` so it is never committed.
+- **World and identity.** Every listed folder, new or existing, gets its world, git identity, `gh` account and ticket context in its local git config (see [Repository world](#repository-world)). Only missing keys are set, so running the script again backfills the clones already on a machine. A key that holds another value is reported, never changed. Needs uv; without it the script warns and skips this step.
+
+## Repository world
+
+Each clone keeps its own facts in `.git/config` (`git config --local`), so they are never committed. A fresh machine with no global git identity can still commit, and each world commits as its own account.
+
+| Key | Holds |
+| --- | --- |
+| `user.name`, `user.email` | The world's commit identity |
+| `claude.world` | `edwire`, `constelutions`, `personal` or `vault` |
+| `claude.github-account` | The account `gh` runs as in this repository |
+| `claude.ticket-context` | `<namespace>[/<product>]` for the ticket-* skills |
+
+The values come from `Personal-Vault/Workspace/worlds.env`, which stays private. `skills/repo-world/worlds.example.env` shows the variable names. A variable already in the environment wins over the file.
+
+```claude
+/repo-world setup          # once per machine: the SessionStart hook that shows the keys to Claude
+/repo-world                # show this repository's keys; offer the detected world when one is missing
+/repo-world constelutions  # preview, then write the missing keys after a yes
+```
+
+The rule `repo-config.md` says how Claude uses each key, and how to add one.
 
 ## Setup
 
