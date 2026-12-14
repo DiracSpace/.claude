@@ -13,9 +13,12 @@ Older clones may still sit directly under `Documents/`, `Documents/projects/` or
 
 ## How to decide
 
-1. **Folder.** If the working directory is under one of the folders above, that is the world.
-2. **Remote owner.** Otherwise run `git remote get-url origin` and match the owner column. The SSH alias alone is not enough: Constelutions repos also push through `github-diracspace`.
-3. **Ask.** If neither settles it, or the task spans worlds, ask with AskUserQuestion. Never borrow one world's architecture or vocabulary to explain another.
+1. **Repository config.** `claude.world` in the repository's local git config wins over everything below. The SessionStart hook shows it; without the hook, run `git config --get claude.world`. See `repo-config.md`.
+2. **Folder.** If the working directory is under one of the folders above, that is the world.
+3. **Remote owner.** Otherwise run `git remote get-url origin` and match the owner column. The SSH alias alone is not enough: Constelutions repos also push through `github-diracspace`.
+4. **Ask.** If neither settles it, or the task spans worlds, ask with AskUserQuestion. Never borrow one world's architecture or vocabulary to explain another.
+
+When steps 2–4 decide the world of a repository that has no `claude.world`, offer `/repo-world <world>` so the next session knows it from step 1.
 
 ## Where the docs are
 

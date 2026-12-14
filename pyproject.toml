@@ -33,7 +33,7 @@ select = ["E", "F", "I", "N", "UP", "W"]
 [tool.ty.environment]
 python-version = "3.14"
 # Skill scripts import their sibling modules, which Python finds beside the running script.
-extra-paths = ["skills/safe-install/scripts"]
+extra-paths = ["skills/safe-install/scripts", "skills/repo-world/scripts"]
 
 [tool.ty.src]
 exclude = ["dotnet"]
