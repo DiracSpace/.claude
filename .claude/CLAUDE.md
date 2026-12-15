@@ -11,6 +11,10 @@ dotnet/                        the dotnet plugin: skills/, scripts/ shared by it
 finance/                       the finance plugin: skills/, guidelines/ shared by its skills
 ```
 
+## Synced external content is not tracked
+
+`claude-sync` copies other repositories' rules and skills into `external/`, `rules/external/` and some `skills/<folder>/`. Never commit them. Git ignores them through `.gitignore` and through marker `.gitignore` files that `claude-sync` writes. Only the manifest `claude-sync.yaml` is tracked. A new untracked skill folder in `git status` means the marker is missing: run `claude-sync resolve`.
+
 ## The dotnet plugin is synced
 
 `dotnet/` is a de-branded copy of skills maintained elsewhere. Never edit it by hand: run the `skills-update` skill (`.claude/skills/skills-update/`) with the source plugin's path, and fix a wrong result in its `build_scrub_rules`. Ruff and ty skip `dotnet/`; pytest does not.

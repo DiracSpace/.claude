@@ -38,6 +38,8 @@ claude-sync update diracspace                                           # after 
 Copy-Item .\agents\*.md $HOME\.claude\agents\                            # agents are not synced
 ```
 
+Content that `claude-sync` copies in from other repositories is ignored by git, so it never enters this history. The manifest `claude-sync.yaml` is tracked: another machine runs `claude-sync update` to get the same pinned content. The lock file is derived and ignored.
+
 Rules load when a session starts. Start a new session, then run `/memory` to see the loaded rule files.
 
 **Public-safety rule for `rules/` and `docs/`.** Allowed:
