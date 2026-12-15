@@ -30,4 +30,4 @@ Open `overview.md` and `ubiquitous-language.md` for the world before answering a
 
 Component kinds: for EdWire read `rules/edwire/components.md`. For the Startup world read `rules/startup/components.md`.
 
-**Private detail** (file paths, per-service specifics, names that must not be public) lives in `~/Documents/Personal-Vault/<World>/Architecture/` (`EdWire/` or `Constelutions/`). Read it when it exists. Never copy its contents into a public repository, a commit message or a pull request.
+**Private detail** (hosting, security, per-service specifics, names that must not be public) lives in the Vault: `Personal-Vault/<World>/Architecture/` (`EdWire/` or `Constelutions/`). The Vault is the folder named `Personal-Vault` next to the world folders, for example `~/Proyectos/Personal-Vault/` on this machine. Always check it when a task needs in-depth architecture specifics, and read it when it exists. `sensitive-architecture.md` says what must never go in a public file. Never copy Vault contents into a public repository, a commit message or a pull request.
