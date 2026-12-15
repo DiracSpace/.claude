@@ -1,0 +1,16 @@
+repositories:
+  - name: alexcr97
+    url: https://github.com/AlexCR97/.claude
+    branch: main
+    root: ""
+    activate: true
+    include:
+      - 'rules/**'
+      - 'skills/**'
+      - 'sdlc/**'
+    exclude:
+      - '**/settings.json'
+      - '**/settings.local.json'
+      - '**/__pycache__/**'
+      - '**/*.pyc'
+    pin: 01dd547add4405979ca1d48e99d6048f18885756

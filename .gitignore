@@ -267,6 +267,17 @@ settings.json
 settings.local.json
 stats-cache.json
 
+# Content that ClaudeSync copies in. Newer claude-sync builds also write a marker
+# .gitignore inside each folder; these entries cover clones on an older build.
+# claude-sync.yaml (the manifest) stays tracked; the lock is derived.
+/external/
+/rules/external/
+/claude-sync.lock.json
+/skills/synced/
+
+# Real clone list; the tracked file is repos.example.txt
+/scripts/repos.txt
+
 # Visual Studio Open Folder state
 .vs/
 
