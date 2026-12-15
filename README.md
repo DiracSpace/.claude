@@ -63,7 +63,10 @@ Put those in `Personal-Vault/EdWire/Architecture/`.
 ```powershell
 ./scripts/clone-workspace.ps1 -WhatIf     # preview
 ./scripts/clone-workspace.ps1             # clone; existing folders are skipped
+./scripts/clone-workspace.ps1 -ListFile .\my-repos.txt   # use another list
 ```
+
+The list is read from `Personal-Vault/Workspace/repos.txt`, which stays private. Pass `-ListFile` (PowerShell) or `--list-file` (bash) to use another file; `scripts/repos.example.txt` shows the format.
 
 Every listed folder, new or existing, gets its world, git identity, `gh` account and ticket context in its local git config (see [Repository world](#repository-world)). Only missing keys are set, so running the script again backfills the clones already on a machine. A key that holds another value is reported, never changed. Needs uv; without it the script warns and skips this step.
 

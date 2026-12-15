@@ -43,6 +43,8 @@ flowchart TD
 
 ## The repository list
 
+By default the scripts read `<root>/Personal-Vault/Workspace/repos.txt`. To use a different list, such as a short one for a new machine or a test, pass `-ListFile` (PowerShell) or `--list-file` (bash) with its path. The format is the same.
+
 One repository per line under a `[section]`. `#` starts a comment. An optional second column names the folder, when it should differ from the repository name.
 
 ```text
