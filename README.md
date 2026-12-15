@@ -138,13 +138,17 @@ Lockfiles: `pnpm-lock.yaml`, `uv.lock`, `pubspec.lock`, `packages.lock.json`, `o
 | Plugin   | Skills                                                          |
 | -------- | --------------------------------------------------------------- |
 | `dotnet` | `cpm-setup`, `dotnet-analysis-setup`, `dotnet-analysis-fix`     |
+| `work` | `incident-investigate` (work repositories only) |
 | `finance` | `finance-define-goal`, `finance-pick-candidates`, `finance-research-candidate`, `finance-project-growth`, `finance-write-plan`, `finance-checkpoint`, `finance-import-holdings`, `finance-fetch-rates`, `finance-scan-events`, `finance-register-source`, `finance-next-step` |
 
 ```claude
 /plugin marketplace add DiracSpace/.claude
 /plugin install dotnet@diracspace
 /plugin install finance@diracspace
+/plugin install work@diracspace
 ```
+
+`work` holds skills for the EdWire / EdGraph platform. Each starts with a check that the repository is in the work world (`claude.world = edwire`, else the `Documents/edwire` folder, else an EdGraph or EdWire `origin` owner) and stops otherwise. Its skills are written here, not synced from another repository.
 
 ## Updating the dotnet plugin
 
