@@ -66,15 +66,9 @@ uv run --script $HOME/.claude/skills/safe-install/scripts/package_guard.py check
 
 ### Step 3a — When the check blocks
 
-Report each finding in plain words, grouped as the JSON groups them:
+The hook's report is already grouped (malware, vulnerable, too new, no publish date) and says each version once, with the day a too-new one clears. Do not retell it. The verdict is also saved in `~/.package-guard/last-verdict.json`; follow the `safe-install-unblock` skill for the plan: bump, ignore or wait, with one recommendation. Ignoring is the user's to do, by typing `/safe-install-ignore` with the versions.
 
-- `malware`: the package, the advisory id and its title;
-- `vulnerabilities`: the package, the id, the severity and the fixed version when there is one;
-- `too_new`: the package and how many days ago it was published;
-- `unknown_age`: the package and why no date was found;
-- `unverifiable`: the package and its source (git, tarball or path).
-
-Then ask whether to undo the resolve with `git checkout -- package.json pnpm-lock.yaml`. Suggest a safer version when one is obvious, such as the fixed version of a CVE, or the previous release of a package that is too new.
+Then ask whether to undo the resolve with `git checkout -- package.json pnpm-lock.yaml`.
 
 Offer a bypass only for `vulnerabilities`, `too_new`, `unknown_age` and `unverifiable`, and only when the user asks. Two kinds:
 
