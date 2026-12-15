@@ -3,8 +3,11 @@
     config.json              the policy and the trusted packages; built-in defaults apply without it
     stamps.json              lockfile hashes and package versions that passed, with the time they passed,
                              and the lockfiles whose full check blocked (`failed:` keys) until they pass
+    last-verdict.json        the last blocked check: its findings, the day each too-new version clears and the
+                             plain-words report, for whatever has to act on it
     cache/published.json     publish time per package version, which never changes once set
     cache/osv-vulns.json     OSV severity per advisory id and modified time
+    cache/osv-fixed.json     the versions that fix an advisory for a package, kept for `stamp_ttl_hours`
 
 config.json:
 
@@ -153,8 +156,10 @@ class Store:
         self.home = home
         self.config_path = home / "config.json"
         self.stamps_path = home / "stamps.json"
+        self.verdict_path = home / "last-verdict.json"
         self.published_path = home / "cache" / "published.json"
         self.vulns_path = home / "cache" / "osv-vulns.json"
+        self.fixed_path = home / "cache" / "osv-fixed.json"
 
     def load_config(self) -> Config:
         if not self.config_path.exists():
@@ -210,6 +215,16 @@ class Store:
     def write_failure(self, key: str, now: datetime, label: str) -> None:
         """Remember that a full check of this key blocked, so a malware-only gate does not let it through."""
         self.write_stamp(FAILED + key, now, label)
+
+    def write_verdict(self, record: dict) -> None:
+        write_json(self.verdict_path, record, sort_keys=False)
+
+    def clear_verdict(self) -> None:
+        self.verdict_path.unlink(missing_ok=True)
+
+    def read_verdict(self) -> dict:
+        record = read_json(self.verdict_path)
+        return record if isinstance(record, dict) else {}
 
     def has_failure(self, key: str) -> bool:
         return isinstance(self.read_cache(self.stamps_path).get(FAILED + key), dict)

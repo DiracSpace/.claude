@@ -5,7 +5,7 @@ from pathlib import Path
 
 import install_gate
 import pytest
-from guard_helpers import Router, no_sleep, place_lockfile
+from guard_helpers import InOrder, Router, no_sleep, place_lockfile
 from lockfiles import PYPI, Package
 from store import Store, lockfile_stamp_key, package_stamp_key
 
@@ -240,8 +240,8 @@ def test_frozen_install_is_denied_with_the_findings(tmp_path):
     )
 
     assert reason is not None
-    assert "not from a public registry npm:private-lib@2.0.0" in reason
-    assert "Malware is never bypassed" in reason
+    assert "private-lib 2.0.0" in reason and "not from the public registry" in reason
+    assert "/safe-install-ignore" in reason
 
 
 def test_frozen_install_without_a_lockfile_is_denied(tmp_path):
@@ -297,7 +297,8 @@ def test_post_tool_use_checks_every_nuget_project_and_asks_to_revert(tmp_path):
     assert outcome is not None
     blocked, message = outcome
     assert blocked
-    assert message.count("MALWARE") == 2
+    assert message.startswith("BLOCKED: 1 package version.")
+    assert message.count("Newtonsoft.Json 13.0.3") == 1
     assert "Revert this change before any build" in message
 
 
@@ -464,3 +465,135 @@ def test_main_ignores_a_tool_input_that_is_not_an_object(tmp_path):
     code = install_gate.main(io.StringIO(json.dumps({"tool_input": "pnpm add zod"})), stdout, Store(tmp_path))
 
     assert code == 0 and stdout.getvalue() == ""
+
+
+def test_a_blocked_check_keeps_its_verdict_for_whatever_acts_on_it(tmp_path):
+    folder = project(tmp_path)
+    store = Store(tmp_path / "home")
+
+    reason = install_gate.pre_tool_use(
+        "pnpm install --frozen-lockfile",
+        folder,
+        install_gate.Checker(store, clean_npm(tmp_path), no_sleep, NOW),
+        powershell=False,
+    )
+
+    recorded = store.read_verdict()
+    assert reason is not None
+    assert recorded["report"] in reason
+    assert recorded["verdict"]["verdict"] == "blocked"
+    assert recorded["packages"] == sorted(recorded["packages"]) and recorded["packages"]
+    assert recorded["lockfiles"] == [str(folder / "pnpm-lock.yaml")]
+
+
+def test_a_build_after_a_blocked_restore_is_denied_with_the_same_report(tmp_path):
+    place_lockfile(tmp_path, "project.assets.json", "src/Api/obj/project.assets.json")
+    store = Store(tmp_path / "home")
+    blocking = install_gate.Checker(store, nuget_malware_router(), no_sleep, NOW)
+    install_gate.post_tool_use("dotnet restore", tmp_path, blocking, powershell=False)
+
+    reason = install_gate.pre_tool_use("dotnet build", tmp_path, blocking, powershell=False)
+
+    assert reason is not None and reason.startswith("BLOCKED: ")
+    assert reason == store.read_verdict()["report"]
+
+
+def nuget_malware_router() -> Router:
+    return Router(
+        {
+            "cve.now": {
+                "affected": [
+                    {
+                        "id": "MAL-9",
+                        "malicious": True,
+                        "package": {"ecosystem": "nuget", "name": "Newtonsoft.Json", "version": "13.0.3"},
+                    }
+                ]
+            },
+            "api.nuget.org": {"items": [{"items": [{"catalogEntry": {"version": "13.0.3", "published": OLD}}]}]},
+        }
+    )
+
+
+def ignore_all(tmp_path: Path, folder: Path, *names: str) -> int:
+    import unblock
+
+    return unblock.main(
+        ["--home", str(tmp_path / "home"), "ignore", *(names or ("--all",))],
+        opener=clean_npm(tmp_path),
+        sleep=no_sleep,
+        now=NOW,
+        cwd=folder,
+    )
+
+
+def test_ignoring_what_the_hook_blocked_lets_the_install_through_and_clears_the_record(tmp_path):
+    folder = project(tmp_path)
+    gate = checker(tmp_path, clean_npm(tmp_path))
+    command = "pnpm install --frozen-lockfile"
+    assert install_gate.pre_tool_use(command, folder, gate, powershell=False) is not None
+    assert gate.store.read_verdict()
+
+    assert ignore_all(tmp_path, folder) == 0
+
+    assert install_gate.pre_tool_use(command, folder, gate, powershell=False) is None
+    assert gate.store.read_verdict() == {}
+
+
+def test_a_partial_ignore_keeps_only_what_is_still_blocked(tmp_path):
+    folder = project(tmp_path)
+    gate = checker(tmp_path, clean_npm(tmp_path))
+    command = "pnpm install --frozen-lockfile"
+    install_gate.pre_tool_use(command, folder, gate, powershell=False)
+    still = next(p for p in gate.store.read_verdict()["packages"] if "forked" in p)
+    named = next(p for p in gate.store.read_verdict()["packages"] if "private-lib" in p)
+
+    assert ignore_all(tmp_path, folder, named) == 1
+
+    saved = gate.store.read_verdict()
+    assert saved["packages"] == [still]
+    assert "private-lib" not in saved["report"] and "forked" in saved["report"]
+    assert install_gate.pre_tool_use(command, folder, gate, powershell=False) is not None
+
+
+def test_the_hook_saves_the_fixes_it_found_with_the_report(tmp_path):
+    place_lockfile(tmp_path, "project.assets.json", "src/Api/obj/project.assets.json")
+    store = Store(tmp_path / "home")
+    opener = Router(
+        {
+            "api.osv.dev": {
+                "affected": [
+                    {
+                        "package": {"name": "Newtonsoft.Json"},
+                        "ranges": [{"type": "ECOSYSTEM", "events": [{"fixed": "13.0.4"}]}],
+                    }
+                ]
+            },
+            "cve.now": InOrder(
+                {
+                    "affected": [
+                        {
+                            "id": "GHSA-9",
+                            "package": {"ecosystem": "nuget", "name": "Newtonsoft.Json", "version": "13.0.3"},
+                            "title": "x",
+                            "rating": "high",
+                            "malicious": False,
+                        }
+                    ],
+                    "checked": 1,
+                },
+                {"affected": [], "checked": 1},
+            ),
+            "api.nuget.org": {
+                "items": [{"items": [{"catalogEntry": {"version": v, "published": OLD}} for v in ("13.0.3", "13.0.4")]}]
+            },
+        }
+    )
+
+    install_gate.post_tool_use(
+        "dotnet restore", tmp_path, install_gate.Checker(store, opener, no_sleep, NOW), powershell=False
+    )
+
+    saved = store.read_verdict()
+    assert saved["upgrades"] == {"NuGet:Newtonsoft.Json@13.0.3": {"to": "13.0.4", "kind": "patch", "clears": None}}
+    assert "13.0.4 (patch)" in saved["report"]

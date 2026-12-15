@@ -30,6 +30,7 @@ Resolve without installing, check, then install from the frozen lockfile:
 - A too-new version, a CVE, an unknown publish date or a non-registry source (git, tarball, path) may be waived only when **the user's own message asks for that package**. A CVE is waived only once, with `--allow`; `trust` never waives one.
   - for one run: `guard check <lockfile> --allow <ecosystem>:<name>@<version>`;
   - for good: `guard trust <ecosystem> <name> --reason "<why>"`. `--private` is for a private feed: the name is never sent anywhere and never checked.
+- **The hook's report names the way out.** It lists each blocked version with its fix, and its "Ignore" line is the command for the user to type: `/safe-install-ignore <versions>`. The user typing it is the message that asks for the waiver, so run it for nothing else and never type it for them. `/safe-install-unblock` shows the report again.
 - Never add trust on your own judgement, and never edit `~/.package-guard/` by hand.
 
 ## When the check cannot run

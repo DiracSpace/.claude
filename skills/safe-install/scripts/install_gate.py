@@ -55,8 +55,10 @@ from typing import TextIO
 
 from lockfiles import NPM, NUGET, PSGALLERY, PUB, PYPI, Package, find_lockfile, read_lockfile
 from package_guard import EXIT_PASSED, Verdict, run_check
-from sources import Opener, Sleep
+from report import build_record, merge
+from sources import Opener, Sleep, SourceError
 from store import Store, lockfile_stamp_key, package_stamp_key
+from upgrades import suggest
 
 # The guard beside this script, wherever the repository is checked out, so the hint runs as written.
 GUARD = f'uv run --script "{(Path(__file__).resolve().parent / "package_guard.py").as_posix()}"'
@@ -568,7 +570,7 @@ def gates(command: str, cwd: Path, *, powershell: bool = False) -> list[Gate]:
         if re.fullmatch(r"python[0-9.]*|py", tool) and args[:2] == ["-m", "pip"]:
             tool, args = "pip", args[2:]
         if tool == "uv" and args[:2] == ["run", "--script"] and args[2:3]:
-            if Path(args[2]).name in {"package_guard.py", "install_gate.py"}:
+            if Path(args[2]).name in {"package_guard.py", "install_gate.py", "unblock.py"}:
                 continue
         classifier = CLASSIFIERS.get(tool)
         if classifier is not None:
@@ -625,8 +627,8 @@ class Checker:
     sleep: Sleep
     now: datetime
 
-    def check_lockfile(self, path: Path) -> str | None:
-        """Return why the lockfile blocks, or None when it has a fresh stamp or passes now."""
+    def failing_verdict(self, path: Path) -> Verdict | None:
+        """Return the verdict when the lockfile blocks, or None when it has a fresh stamp or passes now."""
         config = self.store.load_config()
         key = lockfile_stamp_key(path)
         if self.store.has_valid_stamp(key, self.now, config.stamp_ttl_hours):
@@ -634,9 +636,26 @@ class Checker:
         verdict, code = run_check(
             read_lockfile(path), key, str(path), store=self.store, opener=self.opener, sleep=self.sleep, now=self.now
         )
-        if code == EXIT_PASSED:
-            return None
-        return f"{path} did not pass the package check:\n{summarize(verdict)}\n{bypass_hint(f'check {path}')}"
+        return None if code == EXIT_PASSED else verdict
+
+    def check_lockfile(self, path: Path) -> str | None:
+        """Return why the lockfile blocks, or None when it has a fresh stamp or passes now."""
+        verdict = self.failing_verdict(path)
+        return None if verdict is None else self.explain([path], [verdict])
+
+    def explain(self, paths: list[Path], verdicts: list[Verdict]) -> str:
+        """Say once what blocked across these lockfiles, and keep the verdict for whatever acts on it."""
+        age = self.store.load_config().minimum_release_age_days
+        merged = merge(verdicts)
+        try:
+            upgrades = suggest(
+                merged.vulnerabilities, store=self.store, opener=self.opener, sleep=self.sleep, now=self.now
+            )
+        except SourceError:
+            upgrades = {}
+        record = build_record(merged, paths, upgrades, minimum_age_days=age, now=self.now)
+        self.store.write_verdict(record)
+        return record["report"]
 
     def check_malware(self, paths: list[Path]) -> str | None:
         """Return why the lockfiles block on malware, or None. A full passing check of a single lockfile counts."""
@@ -644,6 +663,9 @@ class Checker:
         hashes = [lockfile_stamp_key(path) for path in paths]
         failed = [path for path, stamp in zip(paths, hashes, strict=True) if self.store.has_failure(stamp)]
         if failed:
+            recorded = self.store.read_verdict()
+            if recorded.get("report") and {str(path) for path in failed} <= set(recorded.get("lockfiles", [])):
+                return recorded["report"]
             return (
                 f"{', '.join(map(str, failed))} failed the full package check, so running this project would install"
                 " what the check refused. Revert the change that produced it, or have the user waive the findings."
@@ -717,24 +739,25 @@ def pre_tool_use(command: str, cwd: Path, checker: Checker, *, powershell: bool)
 
 def post_tool_use(command: str, cwd: Path, checker: Checker, *, powershell: bool) -> tuple[bool, str] | None:
     """Check the lockfiles a resolve-only command produced. Return (blocked, message), or None."""
-    messages = []
-    blocked = False
+    passed: list[Path] = []
+    failed: dict[Path, Verdict] = {}
     for gate in gates(command, cwd, powershell=powershell):
         if not gate.post_check:
             continue
         for path in gate_lockfiles(gate):
-            reason = checker.check_lockfile(path)
-            if reason:
-                blocked = True
-                undo = (
-                    ""
-                    if path.name == "pnpm-lock.yaml"
-                    else " Revert this change before any build or run; until then the hook denies them."
-                )
-                messages.append(reason + undo)
+            verdict = checker.failing_verdict(path)
+            if verdict is None:
+                passed.append(path)
             else:
-                messages.append(f"{path} passed the package check.")
-    return (blocked, "\n\n".join(messages)) if messages else None
+                failed[path] = verdict
+    if not failed:
+        return (False, "\n\n".join(f"{path} passed the package check." for path in passed)) if passed else None
+    message = checker.explain(list(failed), list(failed.values()))
+    if any(path.name != "pnpm-lock.yaml" for path in failed):
+        message += "\nRevert this change before any build or run; until then the hook denies them."
+    if passed:
+        message += f"\n{len(passed)} other lockfile(s) passed."
+    return True, message
 
 
 def respond(event: dict, checker: Checker) -> dict | None:

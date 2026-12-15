@@ -31,14 +31,16 @@ Added zod 3.23.8. The check read 1 package through cve.now; no findings.
 > /safe-install some-lib
 
 pnpm add some-lib --lockfile-only
-  hook: pnpm-lock.yaml did not pass the package check:
-  - too new npm:some-dep@2.4.0: published 2026-12-10, 1.2 days ago
+  hook: BLOCKED: 1 package version.
 
-Nothing was installed. some-lib 1.8.0 pulls in some-dep 2.4.0, published a day ago,
-inside the 7-day cooldown. Options:
-  - undo the resolve (git checkout -- package.json pnpm-lock.yaml) and try again in 6 days;
-  - pin some-dep to 2.3.9, the previous release, with a pnpm override;
-  - if you know this release is safe, say so and I'll allow npm:some-dep@2.4.0 for this run only.
+          some-dep 2.4.0  too new  ->  same version, from 2026-12-17
+
+        Ways out:
+          1. Ignore (this branch only): /safe-install-ignore npm:some-dep@2.4.0
+          2. Wait: 1 clears by itself by 2026-12-17.
+
+Recommendation: wait until the 17th, or type the ignore line above. To undo the resolve first:
+git checkout -- package.json pnpm-lock.yaml
 ```
 
 ## Bypasses (the user's call only)
