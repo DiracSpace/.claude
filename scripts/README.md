@@ -1,6 +1,6 @@
 # Workspace clone scripts
 
-Set up a machine's repositories in one command. The scripts clone [Personal-Vault](https://github.com/DiracSpace/Personal-Vault) first, read the repository list stored there, and clone every listed repository into one folder per world.
+Set up a machine's repositories in one command. The scripts clone [Personal-Vault](https://github.com/DiracSpace/Personal-Vault) first, then read a repository list and clone every listed repository into one folder per world. The list is `Personal-Vault/Workspace/repos.txt` unless you pass another file with `-ListFile` (PowerShell) or `--list-file` (bash).
 
 | File | What |
 | --- | --- |
@@ -13,9 +13,11 @@ Both scripts behave the same. Use whichever shell you have.
 
 ```mermaid
 flowchart TD
-    A[Clone Personal-Vault<br/>to root/Personal-Vault] --> B[Read Workspace/repos.txt]
-    B --> C{Section}
-    C -->|work| D[root/edwire/repo]
+    A[Clone Personal-Vault<br/>to root/Personal-Vault] --> B{List file given?}
+    B -->|no| B1[Read Personal-Vault/Workspace/repos.txt]
+    B -->|yes| B2[Read the file from -ListFile / --list-file]
+    B1 & B2 --> C
+    C{Section} -->|work| D[root/edwire/repo]
     C -->|startup| E[root/constelutions/repo]
     C -->|personal| F[root/personal/repo]
     D & E & F --> G[Install .worktreeinclude<br/>in each new clone]
@@ -38,7 +40,7 @@ flowchart TD
    ```
 
 2. **[uv](https://docs.astral.sh/uv/getting-started/installation/)**, to give each clone its world and git identity. Without uv the scripts still clone, and warn that the identity step was skipped.
-3. **The repository list**, `Personal-Vault/Workspace/repos.txt`. It is private and arrives with Personal-Vault. On a new machine, the first run clones Personal-Vault, then reads the list.
+3. **A repository list.** By default it is `Personal-Vault/Workspace/repos.txt`, which is private and arrives with Personal-Vault, so on a new machine the first run clones Personal-Vault, then reads it. With `-ListFile` / `--list-file` you supply your own file instead, and the default list is never read. Personal-Vault is still cloned first.
 4. **The worlds file**, `Personal-Vault/Workspace/worlds.env`, holds the git name and email for each world. Without it the clones get no identity, and the scripts warn. See `skills/repo-world/worlds.example.env` for the variables.
 
 ## The repository list
