@@ -58,33 +58,17 @@ Put those in `Personal-Vault/EdWire/Architecture/`.
 
 ## Workspace clone
 
-`scripts/clone-workspace.ps1` (PowerShell 7) and `scripts/clone-workspace.sh` (bash 4.3+) clone everything into one folder per world, in this order:
-
-1. **Personal-Vault**, always first, to `<root>/Personal-Vault`.
-2. **The three lists**, cloned in parallel:
-
-   | List | Folder |
-   | --- | --- |
-   | `[work]` | `<root>/edwire/` |
-   | `[startup]` | `<root>/constelutions/` |
-   | `[personal]` | `<root>/personal/` |
-
-`<root>` defaults to `~/Documents`.
+`scripts/clone-workspace.ps1` (PowerShell 7) and `scripts/clone-workspace.sh` (bash 4.3+) clone Personal-Vault and every repository in its list into one folder per world. Setup, the list format, usage examples and troubleshooting are in [`scripts/README.md`](scripts/README.md).
 
 ```powershell
 ./scripts/clone-workspace.ps1 -WhatIf     # preview
 ./scripts/clone-workspace.ps1             # clone; existing folders are skipped
+./scripts/clone-workspace.ps1 -ListFile .\my-repos.txt   # use another list
 ```
 
-```bash
-./scripts/clone-workspace.sh --dry-run
-./scripts/clone-workspace.sh --jobs 4
-```
+The list is read from `Personal-Vault/Workspace/repos.txt`, which stays private. Pass `-ListFile` (PowerShell) or `--list-file` (bash) to use another file; `scripts/repos.example.txt` shows the format.
 
-- **Lists.** The lists are read from `Personal-Vault/Workspace/repos.txt`, which stays private. `scripts/repos.example.txt` shows the format.
-- **SSH.** Each URL's SSH host alias picks the GitHub account, and the keys come from the Bitwarden SSH agent. On Windows, git must use Windows OpenSSH, and the script warns if it doesn't.
-- **`.worktreeinclude`.** Each fresh clone without one gets the matching template from `scripts/worktreeinclude/`, hidden through `.git/info/exclude` so it is never committed.
-- **World and identity.** Every listed folder, new or existing, gets its world, git identity, `gh` account and ticket context in its local git config (see [Repository world](#repository-world)). Only missing keys are set, so running the script again backfills the clones already on a machine. A key that holds another value is reported, never changed. Needs uv; without it the script warns and skips this step.
+Every listed folder, new or existing, gets its world, git identity, `gh` account and ticket context in its local git config (see [Repository world](#repository-world)). Only missing keys are set, so running the script again backfills the clones already on a machine. A key that holds another value is reported, never changed. Needs uv; without it the script warns and skips this step.
 
 ## Repository world
 
