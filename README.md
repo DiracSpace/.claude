@@ -29,6 +29,7 @@ This repository is public, so these files hold patterns and folder names only. D
 | `terminology.md` | Ask on ambiguous terms, restate loose ones, propose new glossary entries |
 | `delegation.md` | Which subagent and model to use, so reading stays cheap |
 | `edwire/components.md` | Application vs HttpAggregator vs gRPC Service vs Package vs Job vs Infra |
+| `startup/components.md` | Product Frontend vs Proxy vs Backend API vs Jobs vs Website vs Relay vs Platform Service vs SDK vs Infra (Startup world) |
 | `package-installs.md` | Resolve, check for malware, CVEs and too-new versions, then install from the frozen lockfile |
 
 They reach `~/.claude` through `claude-sync`, a small CLI kept in my Personal-Vault under `Scripts/claude_sync`:

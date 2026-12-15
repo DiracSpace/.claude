@@ -28,4 +28,6 @@ When steps 2–4 decide the world of a repository that has no `claude.world`, of
 
 Open `overview.md` and `ubiquitous-language.md` for the world before answering architecture questions. Read the other files there when the task touches their topic.
 
-**Private detail** (file paths, per-service specifics, names that must not be public) lives in `~/Documents/Personal-Vault/EdWire/Architecture/`. Read it when it exists. Never copy its contents into a public repository, a commit message or a pull request.
+Component kinds: for EdWire read `rules/edwire/components.md`. For the Startup world read `rules/startup/components.md`.
+
+**Private detail** (file paths, per-service specifics, names that must not be public) lives in `~/Documents/Personal-Vault/<World>/Architecture/` (`EdWire/` or `Constelutions/`). Read it when it exists. Never copy its contents into a public repository, a commit message or a pull request.
