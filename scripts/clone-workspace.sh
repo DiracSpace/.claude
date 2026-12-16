@@ -16,6 +16,7 @@
 # so a re-run backfills older clones; a key that holds another value is reported, never changed.
 #
 # Usage: clone-workspace.sh [--root DIR] [--list-file FILE] [--jobs N] [--dry-run]
+# --root defaults to $CLAUDE_WORKSPACE_ROOT, else ~/Documents.
 
 set -euo pipefail
 
@@ -26,7 +27,7 @@ if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 3) ))
 fi
 
 VAULT_URL='git@github-diracspace:DiracSpace/Personal-Vault.git'
-root="$HOME/Documents"
+root="${CLAUDE_WORKSPACE_ROOT:-$HOME/Documents}"
 list_file=''
 jobs=4
 dry_run=0

@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -48,6 +49,34 @@ def local(path: Path, key: str) -> str | None:
     return repo_world.local_value(path, key)
 
 
+READY_HOOKS = {
+    "hooks": {
+        "PreToolUse": [{"hooks": [{"type": "command", "command": "uv run --script install_gate.py"}]}],
+        "SubagentStart": [{"hooks": [{"type": "command", "command": "uv run --script repo_world.py x"}]}],
+    }
+}
+
+
+def ready_machine(tmp_path: Path) -> dict[str, str]:
+    """A workspace root with a worlds file and Vault notes, and a Claude home with every hook registered."""
+    root = tmp_path / "workspace"
+    (root / "Personal-Vault" / "Workspace").mkdir(parents=True)
+    (root / "Personal-Vault" / "Workspace" / "worlds.env").write_text(WORLDS_FILE, encoding="utf-8")
+    for folder in ("EdWire", "Constelutions"):
+        notes = root / "Personal-Vault" / folder / "Architecture"
+        notes.mkdir(parents=True)
+        (notes / "overview.md").write_text(f"# {folder}: overview\n", encoding="utf-8")
+        (notes / "ubiquitous-language.md").write_text("# Glossary\n", encoding="utf-8")
+    home = tmp_path / "claude-home"
+    (home / "docs" / "constelutions" / "architecture").mkdir(parents=True)
+    (home / "settings.json").write_text(json.dumps(READY_HOOKS), encoding="utf-8")
+    return {"CLAUDE_WORKSPACE_ROOT": str(root), "CLAUDE_CONFIG_DIR": str(home)}
+
+
+def payload(directory: Path, source: str = "startup") -> str:
+    return json.dumps({"cwd": str(directory), "source": source})
+
+
 def test_parse_env_file_reads_quotes_comments_and_export():
     values = repo_world.parse_env_file(WORLDS_FILE)
 
@@ -83,10 +112,27 @@ def test_remote_owner_and_repository(url, expected):
 
 def test_detect_by_folder_wins_over_the_remote(tmp_path):
     repository = make_repository(
-        tmp_path / "Documents" / "constelutions" / "site", "git@github-diracspace:DiracSpace/x"
+        tmp_path / "Proyectos" / "constelutions" / "site", "git@github-diracspace:DiracSpace/x"
     )
 
-    assert repo_world.detect_world(repository) == ("constelutions", "folder Documents/constelutions")
+    assert repo_world.detect_world(repository, tmp_path / "Proyectos") == (
+        "constelutions",
+        "folder Proyectos/constelutions",
+    )
+
+
+def test_a_world_folder_outside_the_root_is_not_detected_by_folder(tmp_path):
+    repository = make_repository(tmp_path / "Documents" / "constelutions" / "site")
+
+    assert repo_world.detect_world(repository, tmp_path / "Proyectos") is None
+
+
+def test_the_workspace_root_comes_from_the_environment(tmp_path):
+    assert repo_world.workspace_root({"CLAUDE_WORKSPACE_ROOT": str(tmp_path)}) == tmp_path
+    assert repo_world.workspace_root({}) == Path.home() / "Documents"
+    assert repo_world.default_worlds_file({"CLAUDE_WORKSPACE_ROOT": str(tmp_path)}) == (
+        tmp_path / "Personal-Vault" / "Workspace" / "worlds.env"
+    )
 
 
 @pytest.mark.parametrize(
@@ -101,7 +147,7 @@ def test_detect_by_folder_wins_over_the_remote(tmp_path):
 def test_detect_by_remote_owner(tmp_path, remote, world):
     repository = make_repository(tmp_path / "old-clones" / "repo", remote)
 
-    detected = repo_world.detect_world(repository)
+    detected = repo_world.detect_world(repository, tmp_path / "root")
 
     assert detected is not None and detected[0] == world
 
@@ -109,7 +155,7 @@ def test_detect_by_remote_owner(tmp_path, remote, world):
 def test_detect_returns_nothing_for_an_unknown_owner(tmp_path):
     repository = make_repository(tmp_path / "repo", "git@github.com:someone-else/repo.git")
 
-    assert repo_world.detect_world(repository) is None
+    assert repo_world.detect_world(repository, tmp_path / "root") is None
 
 
 def test_stamp_sets_every_key_the_file_has_and_reports_the_rest(tmp_path):
@@ -203,27 +249,172 @@ def test_a_commit_fails_before_stamping_and_succeeds_after(tmp_path):
 
 
 def test_session_context_lists_the_keys_of_a_stamped_repository(tmp_path):
-    repository = make_repository(tmp_path / "repo")
+    environ = ready_machine(tmp_path)
+    repository = make_repository(tmp_path / "workspace" / "edwire" / "repo")
     repo_world.stamp(repository, "edwire", worlds_file(tmp_path), {}, dry_run=False)
 
-    context = repo_world.session_context(json.dumps({"cwd": str(repository)}))
+    context, notice = repo_world.session_context(payload(repository), environ)
 
     assert "- claude.world = edwire (local)" in context
     assert "- claude.github-account = work-account (local)" in context
-    assert "No claude.world" not in context
+    assert "Setup gaps" not in context
+    assert notice == ""
 
 
-def test_session_context_suggests_the_detected_world(tmp_path):
-    repository = make_repository(tmp_path / "repo", "git@github-diracspace:DiracSpace/app.git")
+def test_session_context_gives_the_world_bootstrap_with_absolute_paths(tmp_path):
+    environ = ready_machine(tmp_path)
+    repository = make_repository(tmp_path / "workspace" / "constelutions" / "app")
+    (repository / "CONTEXT.md").write_text("# Context\n", encoding="utf-8")
+    vault = tmp_path / "workspace" / "Personal-Vault" / "Constelutions" / "Architecture"
 
-    context = repo_world.session_context(json.dumps({"cwd": str(repository)}))
+    context, _ = repo_world.session_context(payload(repository), environ)
 
-    assert "Detected personal by remote owner diracspace: offer /repo-world personal." in context
-    assert "Author identity unknown" in context
+    assert "World bootstrap for constelutions (detected by folder workspace/constelutions" in context
+    assert f"{vault}/" in context
+    assert "  - overview.md: Constelutions: overview" in context
+    assert f"read {vault / 'overview.md'}, {vault / 'ubiquitous-language.md'}, {repository / 'CONTEXT.md'}" in context
+    assert "Plan mode does not skip this." in context
+    assert "rules/startup/components.md" in context
 
 
-def test_session_context_is_empty_outside_a_repository(tmp_path):
-    assert repo_world.session_context(json.dumps({"cwd": str(tmp_path)})) == ""
+def test_session_context_says_when_the_world_is_unknown(tmp_path):
+    environ = ready_machine(tmp_path)
+    repository = make_repository(tmp_path / "workspace" / "misc" / "repo")
+
+    context, notice = repo_world.session_context(payload(repository), environ)
+
+    assert "World bootstrap: the world is unknown" in context
+    assert "ask the user which world" in context
+    assert "no claude.world" in notice
+
+
+def test_an_unconnected_repository_warns_the_user_and_asks_first(tmp_path):
+    environ = ready_machine(tmp_path)
+    repository = make_repository(
+        tmp_path / "workspace" / "constelutions" / "FincaApp", "git@github-personal:Constelutions/FincaApp.git"
+    )
+
+    context, notice = repo_world.session_context(payload(repository), environ)
+
+    assert notice.startswith("FincaApp is not fully set up (no claude.world (detected constelutions by folder")
+    assert "no user.email" in notice
+    assert notice.endswith("Claude will offer /repo-world constelutions.")
+    assert "In your first reply, before any other work, raise these with AskUserQuestion" in context
+
+
+def test_gaps_are_not_raised_again_after_compaction(tmp_path):
+    environ = ready_machine(tmp_path)
+    repository = make_repository(tmp_path / "workspace" / "constelutions" / "app")
+
+    context, notice = repo_world.session_context(payload(repository, "compact"), environ)
+
+    assert notice == ""
+    assert "don't raise them again" in context
+    assert "World bootstrap for constelutions" in context
+
+
+def test_a_github_account_in_the_worlds_file_but_not_the_repository_is_a_gap(tmp_path):
+    environ = ready_machine(tmp_path)
+    repository = make_repository(tmp_path / "workspace" / "edwire" / "repo")
+    subprocess.run(["git", "-C", str(repository), "config", "--local", "claude.world", "edwire"], check=True)
+    subprocess.run(["git", "-C", str(repository), "config", "--local", "user.email", "w@example.test"], check=True)
+
+    _, notice = repo_world.session_context(payload(repository), environ)
+
+    assert "no claude.github-account, though the worlds file has one for edwire" in notice
+
+
+def test_a_repository_outside_the_root_and_missing_vault_notes_are_gaps(tmp_path):
+    environ = ready_machine(tmp_path)
+    repository = make_repository(tmp_path / "elsewhere" / "repo", "git@github.com:EdGraph-Private/x.git")
+    vault = tmp_path / "workspace" / "Personal-Vault" / "EdWire" / "Architecture"
+    for note in vault.iterdir():
+        note.unlink()
+    vault.rmdir()
+
+    _, notice = repo_world.session_context(payload(repository), environ)
+
+    assert f"no Vault notes at {vault}" in notice
+    assert "the repository is outside the workspace root" in notice
+
+
+def test_machine_gaps_point_at_setup(tmp_path):
+    repository = make_repository(tmp_path / "repo")
+    environ = {"CLAUDE_CONFIG_DIR": str(tmp_path / "empty-home")}
+
+    context, notice = repo_world.session_context(payload(repository), environ)
+
+    assert "CLAUDE_WORKSPACE_ROOT is not set" in notice
+    assert "no worlds file at" in notice
+    assert "the package install gate hook is not registered" in notice
+    assert notice.endswith("Run /setup.")
+    assert "run /setup now or later" in context
+
+
+def test_outside_a_repository_the_bootstrap_says_no_world_applies(tmp_path):
+    environ = ready_machine(tmp_path)
+
+    context, notice = repo_world.session_context(payload(tmp_path), environ)
+
+    assert context == f"World bootstrap: {tmp_path} is not a git repository, so no world applies."
+    assert notice == ""
+
+
+def test_outside_a_repository_machine_gaps_are_still_reported(tmp_path):
+    context, notice = repo_world.session_context(payload(tmp_path), {"CLAUDE_CONFIG_DIR": str(tmp_path / "x")})
+
+    assert "Setup gaps" in context
+    assert "Run /setup." in notice
+
+
+def test_a_long_note_list_is_shortened_and_the_directives_survive(tmp_path):
+    environ = ready_machine(tmp_path)
+    vault = tmp_path / "workspace" / "Personal-Vault" / "Constelutions" / "Architecture"
+    for index in range(200):
+        (vault / f"note-{index:03}.md").write_text(f"# {'Long heading ' * 8}\n", encoding="utf-8")
+    repository = make_repository(tmp_path / "workspace" / "constelutions" / "app")
+
+    context, _ = repo_world.session_context(payload(repository), environ)
+
+    assert len(context) < 10_000
+    assert "… and 162 more: list the folder" in context
+    assert "Plan mode does not skip this." in context
+    assert "In your first reply, before any other work" in context
+
+
+def test_cap_cuts_at_a_line_boundary():
+    capped = repo_world.cap("a" * 50 + "\n" + "b" * 50, limit=60)
+
+    assert capped == "a" * 50 + "\n(truncated: list the folders above for the rest)"
+
+
+def test_subagent_context_names_the_world_and_where_to_look(tmp_path):
+    environ = ready_machine(tmp_path)
+    repository = make_repository(tmp_path / "workspace" / "constelutions" / "app")
+    vault = tmp_path / "workspace" / "Personal-Vault" / "Constelutions" / "Architecture"
+
+    context = repo_world.subagent_context(payload(repository), environ)
+
+    assert context.startswith("World: constelutions (detected by folder")
+    assert f"- Ubiquitous language: {vault / 'ubiquitous-language.md'}" in context
+    assert "label every finding with the component" in context
+    assert len(context.splitlines()) <= 12
+
+
+def test_subagent_context_for_an_unknown_world(tmp_path):
+    repository = make_repository(tmp_path / "repo")
+
+    assert repo_world.subagent_context(payload(repository), {}).startswith("World: unknown.")
+
+
+def test_brief_prints_the_bootstrap(tmp_path):
+    environ = ready_machine(tmp_path)
+    repository = make_repository(tmp_path / "workspace" / "edwire" / "repo")
+
+    code, output = repo_world.run(["brief", str(repository)], environ)
+
+    assert code == 0
+    assert output.startswith("World bootstrap for edwire")
 
 
 def test_the_hook_exits_cleanly_on_bad_input():
@@ -243,7 +434,7 @@ def test_register_hook_keeps_other_settings_and_is_idempotent(tmp_path):
     other = {"matcher": "startup", "hooks": [{"type": "command", "command": "other.sh"}]}
     settings.write_text(json.dumps({"model": "opus", "hooks": {"SessionStart": [other]}}), encoding="utf-8")
     old = 'uv run --script "C:/old/repo_world.py" session-context'
-    command = repo_world.hook_command(Path("C:/x/repo_world.py"))
+    command = repo_world.hook_command(script=Path("C:/x/repo_world.py"))
 
     assert repo_world.register_hook(settings, old) is True
     assert repo_world.register_hook(settings, command) is True
@@ -255,6 +446,18 @@ def test_register_hook_keeps_other_settings_and_is_idempotent(tmp_path):
         other,
         {"hooks": [{"type": "command", "command": command, "timeout": 30}]},
     ]
+
+
+def test_setup_registers_the_session_and_subagent_hooks(tmp_path):
+    settings = tmp_path / "settings.json"
+
+    code, output = repo_world.run(["setup", "--settings", str(settings)], {})
+
+    written = json.loads(settings.read_text(encoding="utf-8"))["hooks"]
+    assert code == 0
+    assert output.count("Registered") == 2
+    assert written["SessionStart"][0]["hooks"][0]["command"].endswith("session-context")
+    assert written["SubagentStart"][0]["hooks"][0]["command"].endswith("subagent-context")
 
 
 def test_register_hook_refuses_a_broken_settings_file(tmp_path):
@@ -272,10 +475,10 @@ def test_session_context_warns_when_the_email_is_not_the_repositorys_own(tmp_pat
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(global_config))
     repository = make_repository(tmp_path / "repo")
 
-    context = repo_world.session_context(json.dumps({"cwd": str(repository)}))
+    context, notice = repo_world.session_context(payload(repository), ready_machine(tmp_path))
 
     assert "- user.email = global@example.test (global)" in context
-    assert "user.email comes from the global config, not this repository" in context
+    assert "user.email comes from the global config, so it may be another world's identity" in notice
 
 
 def test_detect_prints_the_world_and_how_it_was_found(tmp_path):
@@ -328,4 +531,24 @@ def test_session_context_falls_back_to_the_working_directory(tmp_path, monkeypat
     repository = make_repository(tmp_path / "repo")
     monkeypatch.chdir(repository)
 
-    assert repo_world.session_context("").startswith("Repository config for this session")
+    context, _ = repo_world.session_context("", ready_machine(tmp_path))
+
+    assert context.startswith("Repository config for this session")
+
+
+def test_the_hook_prints_context_and_a_system_message_as_json(tmp_path):
+    environ = ready_machine(tmp_path)
+    repository = make_repository(tmp_path / "workspace" / "constelutions" / "app")
+    result = subprocess.run(
+        [sys.executable, str(repo_world.SCRIPT), "session-context"],
+        input=payload(repository),
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, **environ},
+    )
+
+    output = json.loads(result.stdout)
+    assert output["hookSpecificOutput"]["hookEventName"] == "SessionStart"
+    assert "World bootstrap for constelutions" in output["hookSpecificOutput"]["additionalContext"]
+    assert output["systemMessage"].startswith("app is not fully set up")

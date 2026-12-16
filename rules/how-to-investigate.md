@@ -1,10 +1,12 @@
 # How to investigate
 
-Follow these steps in order whenever a task asks how something works, why it behaves a certain way, or where to change it.
+Follow these steps in order whenever a task asks how something works, why it behaves a certain way, where to change it, or how to build it. Plans included: plan mode and planning skills start at step 1 too.
 
 ## 1. Find the world
 
-Apply `workspaces.md`. Load that world's `overview.md` and `ubiquitous-language.md` before reasoning about the code.
+The SessionStart hook prints a **World bootstrap** block: the world, the absolute paths of its public docs and private Vault notes, and the repository's own `CONTEXT.md` and ADRs. Read the files it names before your first plan, investigation or question to the user. Without the block, apply `workspaces.md` and suggest `/setup`.
+
+Then read the Vault notes that match the task's topic, such as identity, infrastructure or a product. The Vault is the authority. The public docs are its sanitized summary.
 
 ## 2. Name the component
 
@@ -21,7 +23,16 @@ Every file belongs to exactly one architectural component: in EdWire, an Applica
 3. **Runtime data.** Only read-only, and only under the user's existing rules for environment access.
 4. **Git history, last.** Use it to explain *why* or *since when*, never to establish *what* the code does. See `git-investigation.md`.
 
-## 4. Report
+## 4. Before asking the user to act
+
+Before asking the user to do anything by hand, such as registering a redirect, creating a user, setting a secret or provisioning an environment, look for where it is already provisioned:
+
+- **Startup:** the `infra` repository (OpenTofu under `vps/tofu/` and `fincaapp/tofu/`, Ansible under `vps/ansible/`, runbooks), and the Vault notes on identity and infrastructure.
+- **EdWire:** `eg-platform-devops` and `eg-terraform-*`, and the Vault notes.
+
+Propose the code change or script that provisions it there first. Ask for a manual step only when no such path exists, and say what you searched.
+
+## 5. Report
 
 - Separate what you verified (with file paths) from what you inferred.
 - If the docs and the code disagree, trust the code, tell the user, and propose a fix to the doc.

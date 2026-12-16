@@ -14,7 +14,7 @@ A public document names the component, the folder and where to look. It stops th
 
 ## Where the detail goes
 
-Write it in `Personal-Vault/<World>/Architecture/`. The Vault is the private repository that sits next to the world folders, for example `~/Proyectos/Personal-Vault/` on this machine. `<World>` is `EdWire` or `Constelutions`. Read the Vault first when a task needs the detail. Never copy its contents into a public repository, a commit message, a pull request or an issue.
+Write it in `Personal-Vault/<World>/Architecture/`. The Vault is the private repository at `<root>/Personal-Vault/`, next to the world folders (`workspaces.md`). `<World>` is `EdWire` or `Constelutions`. Read the Vault first when a task needs the detail. Never copy its contents into a public repository, a commit message, a pull request or an issue.
 
 ## When unsure
 

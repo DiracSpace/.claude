@@ -1,8 +1,8 @@
 ---
 name: repo-world
-description: Shows or sets the current repository's world (edwire, constelutions, personal, vault), git identity, gh account and ticket context, kept in the repository's own local git config. Use when a commit fails with "Author identity unknown", when a repository has no claude.world, or once per machine to register the SessionStart hook that shows these keys to Claude.
-argument-hint: "[world | setup]"
-allowed-tools: Read Bash(uv run --script *repo_world.py show *) Bash(uv run --script *repo_world.py detect *) Bash(uv run --script *repo_world.py stamp * --dry-run)
+description: Shows or sets the current repository's world (edwire, constelutions, personal, vault), git identity, gh account and ticket context, kept in the repository's own local git config, and prints the world bootstrap (where the world's docs and Vault notes are). Use when a commit fails with "Author identity unknown", when a session warns that a repository is not set up or has no claude.world, to print the world bootstrap again, or once per machine to register the SessionStart and SubagentStart hooks.
+argument-hint: "[world | brief | setup]"
+allowed-tools: Read Bash(uv run --script *repo_world.py show *) Bash(uv run --script *repo_world.py brief *) Bash(uv run --script *repo_world.py detect *) Bash(uv run --script *repo_world.py stamp * --dry-run)
 ---
 
 Each clone keeps its own facts in `.git/config`, written with `git config --local`, so they are never committed. The values come from the private worlds file, so no email ever reaches a public repository. [`scripts/repo_world.py`](./scripts/repo_world.py) does the work; this file says what to run and when to ask. What each key is for is in the rule `repo-config.md`.
@@ -21,7 +21,8 @@ The script is `uv run --script $HOME/.claude/skills/repo-world/scripts/repo_worl
 ## Parameters
 
 - **`[world]`**: `edwire`, `constelutions`, `personal` or `vault`. Leave it out to show the keys and detect the world.
-- **`setup`**: register the SessionStart hook on this machine.
+- **`brief`**: print the world bootstrap for the current repository: the world, its docs, its Vault notes and the order to read them in.
+- **`setup`**: register the SessionStart and SubagentStart hooks on this machine.
 
 ## Ground rules
 
@@ -41,7 +42,22 @@ Only when the user passed `setup`; then stop. Ask first, because it changes `~/.
 repo_world setup
 ```
 
-It registers `repo_world session-context` as a SessionStart hook, replacing an earlier entry and keeping everything else in the file. From the next session on, Claude starts with the keys of the repository it opens in, and a suggestion to run this skill when `claude.world` or the identity is missing.
+It registers two hooks, replacing earlier entries of this script and keeping everything else in the file:
+
+- **`repo_world session-context`** (SessionStart). It gives the session the repository's keys and the **World bootstrap**: the absolute paths of the world's public docs, its Vault notes (one line per note) and the repository's `CONTEXT.md` and ADRs, with the order to read them in. When the repository or the machine is not fully set up, it also shows the user a warning at startup and tells Claude to offer the fix in its first reply.
+- **`repo_world subagent-context`** (SubagentStart). It gives every subagent the world and the same paths in about ten lines.
+
+`/setup` runs this along with the rest of the machine setup.
+
+### Step 0b — Brief (`brief`)
+
+Only when the user passed `brief`; then stop.
+
+```bash
+repo_world brief
+```
+
+Show its output as it is, then read the files it names, as it says.
 
 ### Step 1 — Show
 
@@ -61,7 +77,7 @@ Use the world the user passed. Otherwise run `repo_world detect` and propose its
 repo_world stamp . --world {world} --dry-run
 ```
 
-Report each `would run:` command, each `conflict` and each `missing` line. A `missing` line is a required key (`user.name`, `user.email`): without it commits fail. A `not set (optional)` line is a key the world simply has no value for; mention it once and move on. A first line `no worlds file at ...` means the file does not exist yet: say so before anything else. A `missing` value means the worlds file (`~/Documents/Personal-Vault/Workspace/worlds.env` by default; another path with `--worlds-file`) lacks it: ask the user for the value, or to add it to the file. `worlds.example.env` beside this file shows the variable names.
+Report each `would run:` command, each `conflict` and each `missing` line. A `missing` line is a required key (`user.name`, `user.email`): without it commits fail. A `not set (optional)` line is a key the world simply has no value for; mention it once and move on. A first line `no worlds file at ...` means the file does not exist yet: say so before anything else. A `missing` value means the worlds file (`<root>/Personal-Vault/Workspace/worlds.env` by default, where `<root>` is `$CLAUDE_WORKSPACE_ROOT`, else `~/Documents`; another path with `--worlds-file`) lacks it: ask the user for the value, or to add it to the file. `worlds.example.env` beside this file shows the variable names.
 
 ### Step 4 — Write
 

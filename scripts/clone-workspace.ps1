@@ -31,7 +31,7 @@
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
-    [string] $Root = (Join-Path $HOME 'Documents'),
+    [string] $Root = ($env:CLAUDE_WORKSPACE_ROOT ? $env:CLAUDE_WORKSPACE_ROOT : (Join-Path $HOME 'Documents')),
     [string] $ListFile,
     [ValidateRange(1, 16)]
     [int] $ThrottleLimit = 4

@@ -13,12 +13,19 @@ These teach Claude how I work, so it stops mixing up worlds, components and word
 
 This repository is public, so these files hold patterns and folder names only. Detailed and sensitive notes live in my private `Personal-Vault`.
 
-| Path | What | Synced by claude-sync? |
-| --- | --- | --- |
-| `rules/` | Short instructions loaded in every session (table below) | Yes, to `~/.claude/rules/external/diracspace/` |
-| `skills/` | Personal skills, such as `safe-install` | Yes, to `~/.claude/skills/` |
-| `docs/<world>/architecture/` | Architecture overviews and glossaries, read on demand | Mirrored to `~/.claude/external/DiracSpace/.claude/docs/` |
-| `agents/` | Subagent definitions with "use when" triggers | No. Copy them to `~/.claude/agents/` by hand. |
+This repository is cloned as `~/.claude` itself, so everything below is live in the next session:
+
+| Path | What |
+| --- | --- |
+| `CLAUDE.md` | Global instructions: how the three layers (global, world bootstrap, task execution) fit together |
+| `rules/` | Short instructions loaded in every session (table below); `conventions-*.md` load only with matching code |
+| `skills/` | Personal skills, such as `setup`, `repo-world` and `safe-install` |
+| `docs/<world>/architecture/` | Public architecture overviews and glossaries, read on demand |
+| `agents/` | Subagent definitions with "use when" triggers |
+
+### World bootstrap
+
+At session start, the `repo-world` SessionStart hook prints a **World bootstrap** block: the repository's world, the absolute paths of the world's public docs and private Vault notes (one line per note), the repository's `CONTEXT.md` and ADRs, and the order to read them in. When the repository or the machine is not fully set up, it shows a warning at startup, and Claude offers `/repo-world` or `/setup` in its first reply. A SubagentStart hook gives every subagent the same map in about ten lines. `/repo-world brief` prints the block again.
 
 | Rule | Teaches |
 | --- | --- |
@@ -32,16 +39,9 @@ This repository is public, so these files hold patterns and folder names only. D
 | `startup/components.md` | Product Frontend vs Proxy vs Backend API vs Jobs vs Website vs Relay vs Platform Service vs SDK vs Infra (Startup world) |
 | `sensitive-architecture.md` | Never publish hosting, security or incident detail; it goes in `Personal-Vault/<World>/Architecture/` |
 | `package-installs.md` | Resolve, check for malware, CVEs and too-new versions, then install from the frozen lockfile |
+| `conventions-csharp.md`, `conventions-python.md`, `conventions-design.md` | Import the synced AlexCR97 conventions only when Claude touches matching code (`paths:` frontmatter) |
 
-They reach `~/.claude` through `claude-sync`, a small CLI kept in my Personal-Vault under `Scripts/claude_sync`:
-
-```powershell
-claude-sync add https://github.com/DiracSpace/.claude --name diracspace   # first time
-claude-sync update diracspace                                           # after pushing changes
-Copy-Item .\agents\*.md $HOME\.claude\agents\                            # agents are not synced
-```
-
-Content that `claude-sync` copies in from other repositories is ignored by git, so it never enters this history. The manifest `claude-sync.yaml` is tracked: another machine runs `claude-sync update` to get the same pinned content. The lock file is derived and ignored.
+Rules and skills from other repositories, such as AlexCR97/.claude, arrive through `claude-sync` (its manifest is `claude-sync.yaml`). Content that `claude-sync` copies in from other repositories is ignored by git, so it never enters this history. The manifest `claude-sync.yaml` is tracked: another machine runs `claude-sync update` to get the same pinned content. The lock file is derived and ignored.
 
 Rules load when a session starts. Start a new session, then run `/memory` to see the loaded rule files.
 
@@ -104,6 +104,19 @@ git clone git@github.com:DiracSpace/.claude.git ~/.claude
 cd ~/.claude
 uv sync --locked
 ```
+
+Then, in a Claude session, run `/setup`. It checks each piece a machine needs and fixes the gaps one at a time, asking first:
+
+| Check | What it sets up |
+| --- | --- |
+| `claude-home` | `~/.claude` is the clone sessions load, in step with `origin/main`, with no second clone |
+| `workspace-root` | `CLAUDE_WORKSPACE_ROOT` in `~/.claude/settings.json` (`env`): the folder holding the world folders and Personal-Vault (default `~/Documents`) |
+| `worlds-file`, `vault-notes` | The private worlds file and the Vault's `Architecture/` notes exist (never read) |
+| `world-hooks`, `install-gate` | The SessionStart and SubagentStart hooks, and the package install gate |
+| `conventions` | `claudeMdExcludes` keeps the large synced convention rules out of every session |
+| `claude-sync`, `clones` | Synced content is active, and every clone has `claude.world` |
+
+`/setup check` only reports. Running it again is always safe.
 
 ## Adding a skill
 

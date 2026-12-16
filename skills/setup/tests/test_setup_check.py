@@ -1,0 +1,212 @@
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+import setup_check  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def isolated_git(tmp_path, monkeypatch):
+    empty = tmp_path / "empty.gitconfig"
+    empty.write_text("", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+
+def make_repository(path: Path, remote: str | None = None) -> Path:
+    path.mkdir(parents=True)
+    subprocess.run(["git", "init", "--quiet", str(path)], check=True)
+    if remote:
+        subprocess.run(["git", "-C", str(path), "remote", "add", "origin", remote], check=True)
+    return path
+
+
+def by_name(checks: list[setup_check.Check]) -> dict[str, setup_check.Check]:
+    return {check.name: check for check in checks}
+
+
+def test_set_root_merges_into_settings_and_is_idempotent(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "settings.json").write_text(json.dumps({"model": "opus", "env": {"A": "1"}}), encoding="utf-8")
+    environ = {"CLAUDE_CONFIG_DIR": str(home)}
+
+    first = setup_check.set_root(tmp_path, environ)
+    second = setup_check.set_root(tmp_path, environ)
+
+    written = json.loads((home / "settings.json").read_text(encoding="utf-8"))
+    assert first.startswith("Set CLAUDE_WORKSPACE_ROOT")
+    assert second.startswith("Already set")
+    assert written == {"model": "opus", "env": {"A": "1", "CLAUDE_WORKSPACE_ROOT": str(tmp_path.resolve())}}
+
+
+def test_set_root_refuses_a_missing_folder(tmp_path):
+    with pytest.raises(setup_check.UsageError, match="is not a folder"):
+        setup_check.set_root(tmp_path / "absent", {"CLAUDE_CONFIG_DIR": str(tmp_path)})
+
+
+def test_set_root_refuses_a_broken_settings_file(tmp_path):
+    (tmp_path / "settings.json").write_text("{oops", encoding="utf-8")
+
+    code, output = setup_check.run(["set-root", str(tmp_path)], {"CLAUDE_CONFIG_DIR": str(tmp_path)})
+
+    assert code == 2
+    assert "cannot be read as JSON" in output
+
+
+def test_exclude_conventions_adds_each_pattern_once(tmp_path):
+    environ = {"CLAUDE_CONFIG_DIR": str(tmp_path)}
+    (tmp_path / "settings.json").write_text(json.dumps({"claudeMdExcludes": ["other"]}), encoding="utf-8")
+
+    setup_check.exclude_conventions(environ)
+    again = setup_check.exclude_conventions(environ)
+
+    excludes = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["claudeMdExcludes"]
+    assert again.startswith("Already excluded")
+    assert excludes[0] == "other"
+    assert "**/rules/external/alexcr97/csharp-conventions.md" in excludes
+    assert len(excludes) == 1 + len(setup_check.CONVENTION_RULES)
+
+
+def test_the_root_comes_from_settings_before_the_environment(tmp_path):
+    settings = {"env": {"CLAUDE_WORKSPACE_ROOT": str(tmp_path / "a")}}
+
+    assert setup_check.configured_root(settings, {"CLAUDE_WORKSPACE_ROOT": str(tmp_path / "b")}) == tmp_path / "a"
+    assert setup_check.configured_root({}, {"CLAUDE_WORKSPACE_ROOT": str(tmp_path / "b")}) == tmp_path / "b"
+    assert setup_check.configured_root({}, {}) is None
+
+
+def test_an_unset_root_proposes_the_folder_that_holds_the_vault(tmp_path):
+    (tmp_path / "Proyectos" / "Personal-Vault").mkdir(parents=True)
+
+    check = setup_check.check_root({}, {}, tmp_path)
+
+    assert check.status == "needed"
+    assert check.fix == f"setup_check.py set-root {tmp_path / 'Proyectos'}"
+
+
+def test_a_missing_worlds_file_names_files_with_invisible_characters(tmp_path):
+    folder = tmp_path / "Personal-Vault" / "Workspace"
+    folder.mkdir(parents=True)
+    (folder / "worlds.example.env‎").write_text("", encoding="utf-8")
+
+    check = setup_check.check_worlds_file(tmp_path)
+
+    assert check.status == "needed"
+    assert "'worlds.example.env\\u200e'" in check.detail
+
+
+def test_the_worlds_file_is_ready_without_reading_it(tmp_path):
+    folder = tmp_path / "Personal-Vault" / "Workspace"
+    folder.mkdir(parents=True)
+    (folder / "worlds.env").write_text("SECRET=1", encoding="utf-8")
+
+    check = setup_check.check_worlds_file(tmp_path)
+
+    assert check.status == "ready"
+    assert "SECRET" not in check.detail
+
+
+def test_hooks_are_found_in_settings():
+    settings = {
+        "hooks": {
+            "SessionStart": [{"hooks": [{"command": "uv run --script x/repo_world.py session-context"}]}],
+            "PreToolUse": [{"matcher": "Bash", "hooks": [{"command": "uv run --script y/install_gate.py"}]}],
+        }
+    }
+
+    assert setup_check.check_world_hooks(settings).detail == "not registered: SubagentStart"
+    assert setup_check.check_install_gate(settings).status == "ready"
+    assert setup_check.check_install_gate({}).status == "needed"
+
+
+def test_missing_vault_notes_are_listed(tmp_path):
+    (tmp_path / "Personal-Vault" / "EdWire" / "Architecture").mkdir(parents=True)
+
+    check = setup_check.check_vault(tmp_path)
+
+    assert check.status == "needed"
+    assert "Constelutions" in check.detail and "EdWire" not in check.detail
+
+
+def test_clones_without_a_world_are_listed(tmp_path):
+    make_repository(tmp_path / "constelutions" / "FincaApp")
+    done = make_repository(tmp_path / "edwire" / "saas")
+    subprocess.run(["git", "-C", str(done), "config", "--local", "claude.world", "edwire"], check=True)
+
+    check = setup_check.check_clones(tmp_path)
+
+    assert check.status == "needed"
+    assert check.detail.endswith("clone(s): constelutions/FincaApp")
+
+
+def test_a_second_clone_of_this_repository_is_a_warning(tmp_path):
+    home = make_repository(tmp_path / "home", "git@github.com:DiracSpace/.claude.git")
+    make_repository(tmp_path / "root" / "personal" / ".claude", "git@github-personal:DiracSpace/.claude.git")
+
+    check = setup_check.check_claude_home(home, tmp_path / "root")
+
+    assert check.status == "warn"
+    assert str(tmp_path / "root" / "personal" / ".claude") in check.detail
+
+
+def test_the_home_clone_is_not_counted_as_a_second_clone(tmp_path):
+    home = make_repository(tmp_path / "root" / "personal" / ".claude", "git@github.com:DiracSpace/.claude.git")
+
+    check = setup_check.check_claude_home(home, tmp_path / "root")
+
+    assert "other clones" not in check.detail
+    assert "origin/main is unknown here" in check.detail
+
+
+def test_a_home_that_is_not_this_repository_is_needed(tmp_path):
+    home = make_repository(tmp_path / "home", "git@github.com:someone/.claude.git")
+
+    assert setup_check.check_claude_home(home, None).status == "needed"
+
+
+def test_missing_tools(tmp_path):
+    def which(tool: str) -> str | None:
+        return None if tool in ("gh", "pnpm") else f"/bin/{tool}"
+
+    assert setup_check.check_tools(which).detail == "not on PATH: gh"
+
+
+def test_claude_sync_reports_files_that_are_not_active(tmp_path):
+    mirror = tmp_path / "external" / "Owner" / ".claude"
+    (mirror / "rules").mkdir(parents=True)
+    (mirror / "rules" / "a.md").write_text("", encoding="utf-8")
+    lock = {"repositories": {"owner": {"mirror": "external/Owner/.claude", "files": {"rules/a.md": "sha"}}}}
+    (tmp_path / "claude-sync.lock.json").write_text(json.dumps(lock), encoding="utf-8")
+
+    missing = setup_check.check_claude_sync(tmp_path)
+    (tmp_path / "rules" / "external" / "owner").mkdir(parents=True)
+    (tmp_path / "rules" / "external" / "owner" / "a.md").write_text("", encoding="utf-8")
+
+    assert missing.status == "needed"
+    assert "rules/external/owner/a.md" in missing.detail
+    assert setup_check.check_claude_sync(tmp_path).status == "ready"
+
+
+def test_check_prints_every_area_as_json(tmp_path):
+    code, output = setup_check.run(["check", "--json"], {"CLAUDE_CONFIG_DIR": str(tmp_path)})
+
+    names = [check["name"] for check in json.loads(output)]
+    assert code == 0
+    assert names == [
+        "claude-home",
+        "tools",
+        "workspace-root",
+        "worlds-file",
+        "vault-notes",
+        "world-hooks",
+        "install-gate",
+        "conventions",
+        "claude-sync",
+        "clones",
+    ]

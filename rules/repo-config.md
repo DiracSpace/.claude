@@ -1,6 +1,6 @@
 # Repository config
 
-Each clone keeps its own facts in its local git config (`git config --local`, stored in `.git/config` and never committed). The `repo-world` skill writes them from the private worlds file, `~/Documents/Personal-Vault/Workspace/worlds.env`. The clone scripts write them too. The SessionStart hook prints them at the start of each session. Without the hook, read them with `git config --get-regexp '^claude\.'`.
+Each clone keeps its own facts in its local git config (`git config --local`, stored in `.git/config` and never committed). The `repo-world` skill writes them from the private worlds file, `<root>/Personal-Vault/Workspace/worlds.env`, where `<root>` is `$CLAUDE_WORKSPACE_ROOT` (`workspaces.md`). The clone scripts write them too. The SessionStart hook prints them at the start of each session, and warns the user when the repository is missing any of them. Without the hook, read them with `git config --get-regexp '^claude\.'` and suggest `/setup`.
 
 | Key | Holds | Use it for |
 | --- | --- | --- |
