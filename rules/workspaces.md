@@ -28,4 +28,6 @@ When steps 2–4 decide the world of a repository that has no `claude.world`, of
 
 Open `overview.md` and `ubiquitous-language.md` for the world before answering architecture questions. Read the other files there when the task touches their topic.
 
-**Private detail** (file paths, per-service specifics, names that must not be public) lives in `~/Documents/Personal-Vault/EdWire/Architecture/`. Read it when it exists. Never copy its contents into a public repository, a commit message or a pull request.
+Component kinds: for EdWire read `rules/edwire/components.md`. For the Startup world read `rules/startup/components.md`.
+
+**Private detail** (hosting, security, per-service specifics, names that must not be public) lives in the Vault: `Personal-Vault/<World>/Architecture/` (`EdWire/` or `Constelutions/`). The Vault is the folder named `Personal-Vault` next to the world folders, for example `~/Proyectos/Personal-Vault/` on this machine. Always check it when a task needs in-depth architecture specifics, and read it when it exists. `sensitive-architecture.md` says what must never go in a public file. Never copy Vault contents into a public repository, a commit message or a pull request.
