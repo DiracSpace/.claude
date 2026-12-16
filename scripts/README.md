@@ -71,7 +71,7 @@ A repository listed before any section, or under an unknown section, stops the s
 
 ## Usage
 
-The root defaults to `~/Documents`, so a repository lands at `~/Documents/edwire/<repo>`.
+The root defaults to `$CLAUDE_WORKSPACE_ROOT`, which `/setup` writes into `~/.claude/settings.json`, and then to `~/Documents`. So a repository lands at `<root>/edwire/<repo>`.
 
 ### PowerShell 7
 
@@ -95,7 +95,7 @@ The root defaults to `~/Documents`, so a repository lands at `~/Documents/edwire
 
 | PowerShell | bash | Default | Meaning |
 | --- | --- | --- | --- |
-| `-Root` | `--root` | `~/Documents` | Folder that holds one folder per world |
+| `-Root` | `--root` | `$CLAUDE_WORKSPACE_ROOT`, else `~/Documents` | Folder that holds one folder per world |
 | `-ListFile` | `--list-file` | `<root>/Personal-Vault/Workspace/repos.txt` | The repository list |
 | `-ThrottleLimit` | `--jobs` | 4 | Clones that run at once |
 | `-WhatIf` | `--dry-run` | off | Show what would run and change nothing |
@@ -105,9 +105,9 @@ On a first run with `-WhatIf` or `--dry-run`, Personal-Vault isn't cloned, so th
 ### First run on a new machine
 
 ```powershell
-git clone git@github-diracspace:DiracSpace/.claude.git ~/Documents/personal/dotclaude
-~/Documents/personal/dotclaude/scripts/clone-workspace.ps1 -WhatIf
-~/Documents/personal/dotclaude/scripts/clone-workspace.ps1
+git clone git@github-diracspace:DiracSpace/.claude.git ~/.claude
+~/.claude/scripts/clone-workspace.ps1 -WhatIf
+~/.claude/scripts/clone-workspace.ps1
 ```
 
 When it ends, a table shows each folder as `cloned`, `skipped` or `failed`, with notes. Any failure makes the script exit with 1.

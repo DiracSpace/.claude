@@ -45,4 +45,4 @@ uv's `exclude-newer` setting and pnpm's `minimumReleaseAge` add the cooldown ins
 
 ## Setting up a machine
 
-`guard setup`, once per machine. It registers the hook in `~/.claude/settings.json`, which is never committed, and leaves everything else in that file alone. It also sets pnpm's global `minimumReleaseAge` from `minimum_release_age_days`, and `minimumReleaseAgeExclude` from the trusted npm entries. Run it again after moving this repository, or after trusting an npm package.
+`/setup` checks this with the rest of the machine setup. By hand: `guard setup`, once per machine. It registers the hook in `~/.claude/settings.json`, which is never committed, and leaves everything else in that file alone. It also sets pnpm's global `minimumReleaseAge` from `minimum_release_age_days`, and `minimumReleaseAgeExclude` from the trusted npm entries. Run it again after moving this repository, or after trusting an npm package.

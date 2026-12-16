@@ -9,7 +9,7 @@ This skill adds or installs pnpm packages without running code from a package no
 
 End state: the requested packages are in `package.json` and `pnpm-lock.yaml`, and installed in `node_modules`, and every version in the lockfile passed the check. Or nothing was installed, and the user knows exactly which version blocked and why.
 
-The checker's API calls are in [`API-REFERENCE.md`](./API-REFERENCE.md). The rule `package-installs.md` covers the other ecosystems. The hook [`scripts/install_gate.py`](./scripts/install_gate.py) enforces both; setting it up is in Step 0.
+The checker's API calls are in [`API-REFERENCE.md`](./API-REFERENCE.md). The rule `package-installs.md` covers the other ecosystems. The hook [`scripts/install_gate.py`](./scripts/install_gate.py) enforces both. `/setup` registers it, and Step 0 covers a machine where it is missing.
 
 ## Parameters
 
@@ -29,7 +29,7 @@ The checker's API calls are in [`API-REFERENCE.md`](./API-REFERENCE.md). The rul
 
 ### Step 0 — One-time setup (only when missing)
 
-Do this only when `~/.claude/settings.json` has no `install_gate.py` hook, or `pnpm config get minimumReleaseAge --location global` prints `undefined`. Ask first, because it changes global configuration:
+Do this only when `~/.claude/settings.json` has no `install_gate.py` hook, or `pnpm config get minimumReleaseAge --location global` prints `undefined`. On a machine that is new altogether, suggest `/setup`, which checks this along with the rest. Otherwise ask first, because it changes global configuration:
 
 ```bash
 uv run --script $HOME/.claude/skills/safe-install/scripts/package_guard.py setup

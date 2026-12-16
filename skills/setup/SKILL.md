@@ -1,0 +1,57 @@
+---
+name: setup
+description: Checks and finishes the one-time setup this Claude configuration needs on a machine — the ~/.claude clone, uv and gh, the workspace root, the private worlds file and Vault notes, the world bootstrap and install gate hooks, on-demand convention rules, claude-sync, and each clone's world. Use on a new machine, when a session starts with "Machine setup incomplete", or when the world context is missing at session start.
+argument-hint: "[check]"
+allowed-tools: Read Bash(uv run --script *setup_check.py check*) Bash(git -C * fetch*)
+---
+
+This skill gets a machine from a fresh clone to sessions that start knowing their world. For each gap it says why it matters and what it will run, asks, runs it, and checks again. Every step is detected first, so running the skill again is always safe. [`scripts/setup_check.py`](./scripts/setup_check.py) does the detecting and the settings writes. The other fixes are the commands the other skills already own.
+
+End state: every check reads `ready`, or the user knows which ones are still needed and why.
+
+The script is `uv run --script $HOME/.claude/skills/setup/scripts/setup_check.py` (below: `setup_check`).
+
+## Parameters
+
+- **`[check]`**: report only. Run Steps 1 and 3 and change nothing.
+
+## Ground rules
+
+1. **Ask before every write.** Show the exact command, run it only after a yes, and treat each yes as covering that one command.
+2. **Never handle a secret.** The worlds file is checked for existence only. Never open it, print it, or ask for its values in the chat: the user fills it in.
+3. **Never delete.** A second clone of this repository is reported. Removing it is the user's job, once its work is pushed.
+4. **One fix at a time, in table order.** Later checks depend on earlier ones: the worlds file, the Vault and the clones are unknown until the workspace root is set.
+
+## Execution Steps
+
+### Step 1 — Check
+
+```bash
+git -C ~/.claude fetch --quiet origin
+setup_check check
+```
+
+The fetch makes the `claude-home` check compare against the real `origin/main`. Show the result as a table: check, status, what it means. When the user passed `check`, go to Step 3.
+
+### Step 2 — Fix each gap
+
+Work through each `needed` and `warn` row in order. Say why in one sentence, show the command, ask, run it, and report the result.
+
+| Check | Why it matters | Fix |
+| --- | --- | --- |
+| `claude-home` | Sessions load only `~/.claude`. A clone that is behind, or a second clone, means a change you merged never reaches a session. | `git -C ~/.claude pull --ff-only`. A second clone is reported only. |
+| `tools` | Every script runs through uv, and `gh` runs as each repository's account. | Install hints only. Never install them yourself. |
+| `workspace-root` | Hooks and scripts find the world folders, the worlds file and the Vault under it. Without it they look in `~/Documents`. | `setup_check set-root <folder>`, with the folder the check proposes |
+| `worlds-file` | `/repo-world` stamps each clone's identity and world from it. | The user copies `skills/repo-world/worlds.example.env` to the path shown and fills it in. If the check shows a name with an invisible character, say so: that file is not found under its expected name. |
+| `vault-notes` | The Vault's `Architecture/` notes are the authority the world bootstrap points to. | Clone or pull Personal-Vault (`scripts/clone-workspace.sh`) |
+| `world-hooks` | SessionStart gives each session its world, its paths and its setup gaps. SubagentStart gives each subagent the same map. | `uv run --script ~/.claude/skills/repo-world/scripts/repo_world.py setup` |
+| `install-gate` | Keeps unchecked package versions off the machine (`package-installs.md`). | `uv run --script ~/.claude/skills/safe-install/scripts/package_guard.py setup` |
+| `conventions` | The synced C#, Python and design conventions are thousands of lines. Loaded in every session, they bury the world rules. | `setup_check exclude-conventions`. The `conventions-*.md` rules import them when Claude touches matching code. |
+| `claude-sync` | Rules and skills from other repositories come from claude-sync. | `claude-sync update`, which the user runs: it is not part of this repository |
+| `clones` | A clone without `claude.world` starts its sessions with an unknown world. | `scripts/clone-workspace.sh` backfills every listed clone. Alternatively, `/repo-world` in each one. |
+
+A fix that needs the user, such as the worlds file or a tool install, stays `needed`. Say what they need to do and move on.
+
+### Step 3 — Report
+
+Run `setup_check check` again and end with a status table, one row per check, marked **ready**, **fixed** (this run), or **still needed**, with the reason. Hooks and settings take effect in the next session, so when any of them changed, say: start a new session in a world repository, and its first message shows the world bootstrap.

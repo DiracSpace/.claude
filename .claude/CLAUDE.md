@@ -3,7 +3,7 @@
 This repository is the personal `~/.claude` directory. Only configuration is tracked; Claude Code's runtime state is gitignored.
 
 ```
-skills/<skill-name>/           one directory per personal skill, holding a SKILL.md (safe-install, repo-world: scripts/ and tests/ beside it)
+skills/<skill-name>/           one directory per personal skill, holding a SKILL.md (safe-install, repo-world, setup: scripts/ and tests/ beside it)
 .claude/skills/<skill-name>/   skills that only make sense inside this repository
 rules/                         rules loaded into every session
 .claude-plugin/                the plugin marketplace manifest
@@ -40,3 +40,31 @@ git worktree add .claude/worktrees/feat-login -b feat/login
 `.worktrees/` is for tools other than Claude Code. Never create a worktree anywhere else in the repository. Both directories are gitignored.
 
 A new worktree holds only tracked files. `claude --worktree` copies the gitignored files that `.worktreeinclude` lists; after a manual `git worktree add`, copy them yourself.
+
+## Plugin versions
+
+Every pull request that changes a plugin bumps `version` in that plugin's `.claude-plugin/plugin.json`. Users only receive an update when the version changes, so an unbumped change never reaches them.
+
+- **What counts as a change.** Any file under the plugin directory: a skill (`skills/<name>/`), a script, a guideline, a template or the manifest's description. Changes to tests only, or outside the plugin, need no bump.
+- **One bump per plugin per pull request**, in the pull request, never per commit. Bump each plugin the pull request touches, and no other.
+- **Which part moves**, following semantic versioning:
+
+  | Part  | When                                                                                                                                                |
+  | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | Major | A skill is removed or renamed, an argument is removed or changes meaning, or a file a skill writes changes shape (a store file, a generated marker) |
+  | Minor | A skill is added, or an existing skill gains an argument, a step or an output                                                                       |
+  | Patch | A fix, a wording or documentation change, or a refactor with no change in behavior                                                                  |
+
+  When one pull request holds several kinds of change, apply the largest.
+- **Before 1.0.0** a breaking change bumps the minor part and a new skill bumps the patch part, as semantic versioning allows for initial development.
+- **A new plugin starts at `0.1.0`** and is not bumped again until a pull request after the one that adds it.
+- **Check before opening the pull request.** List the plugins the branch touches, and compare each version with the base branch:
+
+  ```bash
+  git diff --name-only origin/main...HEAD
+  git diff origin/main...HEAD -- <plugin>/.claude-plugin/plugin.json
+  ```
+
+  A plugin directory in the first list with no `version` line in the second is missing its bump.
+- **A sync is a change.** A `skills-update` run that changes `dotnet/` needs the bump too, sized by the largest change it brought in.
+- `plugin.json` is the only place a version lives. `marketplace.json` carries none, so never add one there: two copies drift.

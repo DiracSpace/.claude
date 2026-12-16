@@ -7,8 +7,10 @@
     detect [dir]                                         print the world the folder or remote points to
     show [dir]                                           print the claude.* keys and the effective identity
     stamp <dir> --world W [--worlds-file F] [--dry-run]  set the missing keys from the worlds file
-    session-context                                      SessionStart hook: print the keys for the session's cwd
-    setup [--settings PATH]                              once per machine: register the SessionStart hook
+    brief [dir]                                          print the world bootstrap for a folder
+    session-context                                      SessionStart hook: keys, world bootstrap and setup gaps
+    subagent-context                                     SubagentStart hook: the world and where its docs are
+    setup [--settings PATH]                              once per machine: register both hooks
 
 The keys live in `.git/config` (`git config --local`), so they are never committed:
 
@@ -20,6 +22,9 @@ The keys live in `.git/config` (`git config --local`), so they are never committ
 The values come from the worlds file, `KEY=value` lines such as `EDWIRE_GIT_EMAIL=...`. It lives in
 the private Personal-Vault, so no email reaches a public repository. A variable already in the
 environment wins over the file.
+
+The world folders and the worlds file sit under the workspace root, `$CLAUDE_WORKSPACE_ROOT`
+(default `~/Documents`). The setup skill writes it into `~/.claude/settings.json` (`env`).
 
 Exit codes: 0 done (conflicts and missing values are reported, not fatal), 2 bad input.
 """
@@ -36,13 +41,20 @@ from pathlib import Path, PurePath
 from urllib.parse import urlsplit
 
 WORLDS = ("edwire", "constelutions", "personal", "vault")
-DEFAULT_WORLDS_FILE = Path.home() / "Documents" / "Personal-Vault" / "Workspace" / "worlds.env"
+ROOT_VARIABLE = "CLAUDE_WORKSPACE_ROOT"
 DEFAULT_SETTINGS = Path.home() / ".claude" / "settings.json"
 SCRIPT = Path(__file__).resolve()
-HOOK_EVENT = "SessionStart"
+SESSION_EVENT = "SessionStart"
+SUBAGENT_EVENT = "SubagentStart"
+HOOK_COMMANDS = {SESSION_EVENT: "session-context", SUBAGENT_EVENT: "subagent-context"}
 HOOK_TIMEOUT_SECONDS = 30
+# Claude Code caps a hook's context at 10,000 characters; past that it shows only a preview.
+CONTEXT_LIMIT = 9_000
+# Notes listed by name; past this, the bootstrap points at the folder so the directives after the list survive.
+MAX_LISTED_NOTES = 40
+BOOTSTRAP_MARKER = "World bootstrap"
 
-# The world folders under ~/Documents, as in rules/workspaces.md.
+# The world folders under the workspace root, as in rules/workspaces.md.
 FOLDER_WORLDS = {
     "edwire": "edwire",
     "constelutions": "constelutions",
@@ -65,6 +77,11 @@ WORLD_KEYS = {
     "claude.github-account": "GITHUB_ACCOUNT",
     "claude.ticket-context": "TICKET_CONTEXT",
 }
+# The world's private notes, under <root>/Personal-Vault/<folder>/Architecture/.
+VAULT_FOLDERS = {"edwire": "EdWire", "constelutions": "Constelutions"}
+COMPONENT_RULES = {"edwire": "rules/edwire/components.md", "constelutions": "rules/startup/components.md"}
+STARTING_DOCS = ("overview.md", "ubiquitous-language.md")
+
 # Without these a commit fails; the others only add convenience, so their absence is not a gap.
 REQUIRED_KEYS = ("user.name", "user.email")
 SHOWN_KEYS = ("claude.world", "claude.github-account", "claude.ticket-context", "user.name", "user.email")
@@ -72,6 +89,25 @@ SHOWN_KEYS = ("claude.world", "claude.github-account", "claude.ticket-context", 
 
 class UsageError(Exception):
     pass
+
+
+def workspace_root(environ: Mapping[str, str]) -> Path:
+    configured: str = environ.get(ROOT_VARIABLE, "").strip()
+    return Path(configured).expanduser() if configured else Path.home() / "Documents"
+
+
+def default_worlds_file(environ: Mapping[str, str]) -> Path:
+    return workspace_root(environ) / "Personal-Vault" / "Workspace" / "worlds.env"
+
+
+def claude_home(environ: Mapping[str, str]) -> Path:
+    configured: str = environ.get("CLAUDE_CONFIG_DIR", "").strip()
+    return Path(configured).expanduser() if configured else Path.home() / ".claude"
+
+
+def vault_architecture(world: str, environ: Mapping[str, str]) -> Path | None:
+    folder: str | None = VAULT_FOLDERS.get(world)
+    return workspace_root(environ) / "Personal-Vault" / folder / "Architecture" if folder else None
 
 
 def git(directory: Path, *arguments: str) -> subprocess.CompletedProcess:
@@ -153,12 +189,14 @@ def remote_owner_and_repository(url: str) -> tuple[str, str] | None:
     return parts[0].lower(), parts[-1].lower()
 
 
-def detect_world(directory: Path) -> tuple[str, str] | None:
-    """The world and how it was found: by the folder first, then by the remote owner."""
-    parts: list[str] = [part.lower() for part in PurePath(directory.resolve()).parts]
-    for index, part in enumerate(parts[:-1]):
-        if part == "documents" and parts[index + 1] in FOLDER_WORLDS:
-            return FOLDER_WORLDS[parts[index + 1]], f"folder Documents/{directory.resolve().parts[index + 1]}"
+def detect_world(directory: Path, root: Path) -> tuple[str, str] | None:
+    """The world and how it was found: by the folder under the workspace root first, then by the remote owner."""
+    try:
+        relative: PurePath = directory.resolve().relative_to(root.resolve())
+    except ValueError:
+        relative = PurePath()
+    if relative.parts and relative.parts[0].lower() in FOLDER_WORLDS:
+        return FOLDER_WORLDS[relative.parts[0].lower()], f"folder {root.name}/{relative.parts[0]}"
     remote = git(directory, "remote", "get-url", "origin")
     owner_and_repository = remote_owner_and_repository(remote.stdout) if remote.returncode == 0 else None
     if owner_and_repository is None:
@@ -231,40 +269,262 @@ def describe(config: Mapping[str, tuple[str, str]]) -> list[str]:
     ]
 
 
-def session_context(payload: str) -> str:
-    """The text the SessionStart hook adds to the session. Empty outside a repository."""
-    cwd: str = json.loads(payload).get("cwd", "") if payload.strip() else ""
-    directory: Path = Path(cwd) if cwd else Path.cwd()
-    if not is_repository(directory):
+def is_local(entry: tuple[str, str] | None) -> bool:
+    return entry is not None and entry[1] in ("local", "worktree")
+
+
+def resolve_world(
+    directory: Path, config: Mapping[str, tuple[str, str]], environ: Mapping[str, str]
+) -> tuple[str | None, str, tuple[str, str] | None]:
+    """The world, how it is known, and what detection found (None when the key settles it)."""
+    entry: tuple[str, str] | None = config.get("claude.world")
+    if is_local(entry) and entry is not None and entry[0] in WORLDS:
+        return entry[0], "claude.world", None
+    detected: tuple[str, str] | None = detect_world(directory, workspace_root(environ))
+    if detected:
+        return detected[0], f"detected by {detected[1]}, not yet in claude.world", detected
+    return None, "", None
+
+
+def first_heading(path: Path) -> str:
+    try:
+        with path.open(encoding="utf-8") as handle:
+            for _, line in zip(range(30), handle, strict=False):
+                if line.startswith("# "):
+                    return line[2:].strip()[:100]
+    except OSError, UnicodeDecodeError:
         return ""
-    config: dict[str, tuple[str, str]] = effective_config(directory)
-    lines: list[str] = ["Repository config for this session (git config --local; see rules/repo-config.md):"]
-    lines += [f"- {line}" for line in describe(config)]
-    if config.get("claude.world", ("", ""))[1] != "local":
-        detected = detect_world(directory)
-        if detected:
-            lines.append(
-                f"- No claude.world yet. Detected {detected[0]} by {detected[1]}: offer /repo-world {detected[0]}."
-            )
-        else:
-            lines.append("- No claude.world yet, and neither folder nor remote settles it: ask (rules/workspaces.md).")
+    return ""
+
+
+def starting_doc(world: str, name: str, environ: Mapping[str, str]) -> Path | None:
+    """The Vault copy of a starting document when it exists, else the public one."""
+    vault: Path | None = vault_architecture(world, environ)
+    for folder in (vault, claude_home(environ) / "docs" / world / "architecture"):
+        if folder is not None and (folder / name).is_file():
+            return folder / name
+    return None
+
+
+def repository_docs(directory: Path) -> list[Path]:
+    top: str = git(directory, "rev-parse", "--show-toplevel").stdout.strip()
+    base: Path = Path(top) if top else directory
+    return [path for path in (base / "CONTEXT.md", base / "docs" / "adr") if path.exists()]
+
+
+def bootstrap_lines(directory: Path, world: str | None, source: str, environ: Mapping[str, str]) -> list[str]:
+    """Where the world's knowledge lives, as absolute paths, and the order to read it in."""
+    if world is None:
+        return [
+            f"{BOOTSTRAP_MARKER}: the world is unknown. Neither claude.world, the folder under"
+            f" {workspace_root(environ)}, nor the remote settles it.",
+            "- Before investigating, ask the user which world this repository belongs to (rules/workspaces.md).",
+        ]
+    home: Path = claude_home(environ)
+    lines: list[str] = [f"{BOOTSTRAP_MARKER} for {world} ({source}):"]
+    docs: Path = home / "docs" / world / "architecture"
+    if docs.is_dir():
+        lines.append(f"- Public docs: {docs}/")
+    vault: Path | None = vault_architecture(world, environ)
+    if vault is not None and vault.is_dir():
+        lines.append(
+            f"- Private Vault notes, the authority on architecture (never copy them into a public repository,"
+            f" commit or pull request): {vault}/"
+        )
+        notes: list[Path] = sorted(vault.glob("*.md"))
+        for note in notes[:MAX_LISTED_NOTES]:
+            heading: str = first_heading(note)
+            lines.append(f"  - {note.name}" + (f": {heading}" if heading else ""))
+        if len(notes) > MAX_LISTED_NOTES:
+            lines.append(f"  - … and {len(notes) - MAX_LISTED_NOTES} more: list the folder")
+    own_docs: list[Path] = repository_docs(directory)
+    for path in own_docs:
+        lines.append(f"- This repository: {path}{'/' if path.is_dir() else ''}")
+    if world in COMPONENT_RULES:
+        lines.append(f"- Components: {home / COMPONENT_RULES[world]}")
+    starting: list[str] = [str(path) for name in STARTING_DOCS if (path := starting_doc(world, name, environ))]
+    starting += [str(path) for path in own_docs if path.name == "CONTEXT.md"]
+    if starting:
+        lines.append(
+            "Before your first plan, investigation or question to the user, read "
+            + ", ".join(starting)
+            + ". Plan mode does not skip this. Then read the notes above that match the task's topic."
+        )
+    lines.append(
+        "Before asking the user to do something by hand (register a redirect, create a user, set a secret),"
+        " search the Infra code and the Vault notes for a way it is already provisioned, and propose that first"
+        " (rules/how-to-investigate.md)."
+    )
+    lines.append("Print this block again with /repo-world brief.")
+    return lines
+
+
+def registered_commands(settings_path: Path) -> dict[str, list[str]]:
+    """Each hook event's commands in a settings file. Unreadable settings count as no hooks."""
+    try:
+        settings = json.loads(settings_path.read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return {}
+    hooks = settings.get("hooks", {}) if isinstance(settings, dict) else {}
+    if not isinstance(hooks, dict):
+        return {}
+    return {
+        event: [str(hook.get("command", "")) for group in groups for hook in group.get("hooks", [])]
+        for event, groups in hooks.items()
+        if isinstance(groups, list)
+    }
+
+
+def machine_gaps(environ: Mapping[str, str]) -> list[str]:
+    gaps: list[str] = []
+    if not environ.get(ROOT_VARIABLE, "").strip():
+        gaps.append(f"{ROOT_VARIABLE} is not set, so the workspace root falls back to {workspace_root(environ)}")
+    if not default_worlds_file(environ).is_file():
+        gaps.append(f"no worlds file at {default_worlds_file(environ)}")
+    commands: dict[str, list[str]] = registered_commands(claude_home(environ) / "settings.json")
+    if not any("install_gate.py" in command for command in commands.get("PreToolUse", [])):
+        gaps.append("the package install gate hook is not registered")
+    if not any(SCRIPT.name in command for command in commands.get(SUBAGENT_EVENT, [])):
+        gaps.append("the SubagentStart hook is not registered")
+    return gaps
+
+
+def repository_gaps(
+    directory: Path,
+    config: Mapping[str, tuple[str, str]],
+    world: str | None,
+    detected: tuple[str, str] | None,
+    environ: Mapping[str, str],
+) -> list[str]:
+    gaps: list[str] = []
+    if not is_local(config.get("claude.world")):
+        gaps.append("no claude.world" + (f" (detected {detected[0]} by {detected[1]})" if detected else ""))
     email: tuple[str, str] | None = config.get("user.email")
     if email is None:
-        lines.append("- No user.email anywhere: commits fail with 'Author identity unknown'. Offer /repo-world.")
-    elif email[1] != "local":
+        gaps.append("no user.email, so commits fail")
+    elif not is_local(email):
+        gaps.append(f"user.email comes from the {email[1]} config, so it may be another world's identity")
+    if world and not is_local(config.get("claude.github-account")):
+        try:
+            values: dict[str, str] = world_values(world, default_worlds_file(environ), environ)
+        except UsageError:
+            values = {}
+        if "claude.github-account" in values:
+            gaps.append(f"no claude.github-account, though the worlds file has one for {world}")
+    vault: Path | None = vault_architecture(world, environ) if world else None
+    if vault is not None and not vault.is_dir():
+        gaps.append(f"no Vault notes at {vault}")
+    resolved: Path = directory.resolve()
+    if not (
+        resolved.is_relative_to(workspace_root(environ).resolve())
+        or resolved.is_relative_to(claude_home(environ).resolve())
+    ):
+        gaps.append(f"the repository is outside the workspace root {workspace_root(environ)}")
+    return gaps
+
+
+def cap(text: str, limit: int = CONTEXT_LIMIT) -> str:
+    if len(text) <= limit:
+        return text
+    cut: int = text.rfind("\n", 0, limit)
+    return text[: cut if cut > 0 else limit] + "\n(truncated: list the folders above for the rest)"
+
+
+def read_payload(payload: str) -> tuple[Path, str]:
+    data = json.loads(payload) if payload.strip() else {}
+    cwd: str = str(data.get("cwd", "")) if isinstance(data, dict) else ""
+    source: str = str(data.get("source", "startup")) if isinstance(data, dict) else "startup"
+    return (Path(cwd) if cwd else Path.cwd()), source
+
+
+def gap_notice(repository: str, repo_gaps: list[str], machine: list[str], world: str | None) -> str:
+    """The one-line warning Claude Code shows to the user at startup."""
+    parts: list[str] = []
+    if repo_gaps:
+        offer: str = f"/repo-world {world}" if world else "/repo-world"
+        parts.append(f"{repository} is not fully set up ({'; '.join(repo_gaps)}). Claude will offer {offer}.")
+    if machine:
+        parts.append(f"Machine setup incomplete ({'; '.join(machine)}). Run /setup.")
+    return " ".join(parts)
+
+
+def session_context(payload: str, environ: Mapping[str, str]) -> tuple[str, str]:
+    """The context the SessionStart hook adds, and the warning it shows to the user (either may be empty)."""
+    directory, source = read_payload(payload)
+    announce: bool = source in ("startup", "clear")
+    machine: list[str] = machine_gaps(environ)
+    lines: list[str] = []
+    repo_gaps: list[str] = []
+    world: str | None = None
+    if is_repository(directory):
+        config: dict[str, tuple[str, str]] = effective_config(directory)
+        world, how, detected = resolve_world(directory, config, environ)
+        lines = ["Repository config for this session (git config --local; see rules/repo-config.md):"]
+        lines += [f"- {line}" for line in describe(config)]
+        lines += ["", *bootstrap_lines(directory, world, how, environ)]
+        repo_gaps = repository_gaps(directory, config, world, detected, environ)
+    if not lines:
+        # Global CLAUDE.md treats a missing bootstrap as "setup has not run", so say why there is none.
+        lines = [f"{BOOTSTRAP_MARKER}: {directory} is not a git repository, so no world applies."]
+    if not repo_gaps and not machine:
+        return cap("\n".join(lines)), ""
+    lines += ["", "Setup gaps (the user sees them too):"]
+    lines += [f"- repository: {gap}" for gap in repo_gaps] + [f"- machine: {gap}" for gap in machine]
+    if announce:
+        choices: list[str] = []
+        if repo_gaps:
+            choices.append(
+                (f"connect now with /repo-world {world}" if world else "connect now with /repo-world")
+                + ", pick another world, or continue without"
+            )
+        if machine:
+            choices.append("run /setup now or later")
         lines.append(
-            f"- user.email comes from the {email[1]} config, not this repository, so it may be another world's"
-            " identity. Before committing, offer /repo-world."
+            "In your first reply, before any other work, raise these with AskUserQuestion: "
+            + "; ".join(choices)
+            + ". If the user declines, don't raise them again this session."
         )
-    return "\n".join(lines)
+    else:
+        lines.append("They were raised at session start; don't raise them again.")
+    notice: str = gap_notice(directory.name, repo_gaps, machine, world) if announce else ""
+    return cap("\n".join(lines).strip()), notice
 
 
-def hook_command(script: Path = SCRIPT) -> str:
-    return f'uv run --script "{script.as_posix()}" session-context'
+def subagent_context(payload: str, environ: Mapping[str, str]) -> str:
+    """A short map for a subagent: the world, where its knowledge lives, and how to report."""
+    directory, _ = read_payload(payload)
+    if not is_repository(directory):
+        return ""
+    world, how, _ = resolve_world(directory, effective_config(directory), environ)
+    if world is None:
+        return "World: unknown. Ask the main session which world this is before naming components or terms."
+    lines: list[str] = [f"World: {world} ({how}). Repository: {directory}."]
+    for name in STARTING_DOCS:
+        path: Path | None = starting_doc(world, name, environ)
+        if path:
+            lines.append(f"- {name.removesuffix('.md').replace('-', ' ').capitalize()}: {path}")
+    vault: Path | None = vault_architecture(world, environ)
+    if vault is not None and vault.is_dir():
+        lines.append(f"- Private Vault notes (never copy them into a public repository, commit or PR): {vault}/")
+    docs: Path = claude_home(environ) / "docs" / world / "architecture"
+    if docs.is_dir():
+        lines.append(f"- Public docs: {docs}/")
+    lines += [f"- This repository: {path}" for path in repository_docs(directory)]
+    if world in COMPONENT_RULES:
+        lines.append(f"- Components: {claude_home(environ) / COMPONENT_RULES[world]}")
+    lines.append(
+        "Use the glossary's canonical terms, and label every finding with the component it belongs to."
+        " Read the notes that match your task before reasoning about it."
+    )
+    return cap("\n".join(lines))
 
 
-def register_hook(settings_path: Path, command: str) -> bool:
-    """Add the hook to SessionStart, replacing any earlier one. Return whether the file changed."""
+def hook_command(event: str = SESSION_EVENT, script: Path = SCRIPT) -> str:
+    return f'uv run --script "{script.as_posix()}" {HOOK_COMMANDS[event]}'
+
+
+def register_hook(settings_path: Path, command: str, event: str = SESSION_EVENT) -> bool:
+    """Add the hook to the event, replacing any earlier one of this script. Return whether the file changed."""
     try:
         settings = json.loads(settings_path.read_text(encoding="utf-8")) if settings_path.exists() else {}
     except (OSError, ValueError) as error:
@@ -273,12 +533,12 @@ def register_hook(settings_path: Path, command: str) -> bool:
         raise UsageError(f"{settings_path} cannot be read as JSON; fix it before running setup")
     hooks: dict = settings.get("hooks", {})
     groups: list[dict] = []
-    for group in hooks.get(HOOK_EVENT, []):
+    for group in hooks.get(event, []):
         kept = [hook for hook in group.get("hooks", []) if SCRIPT.name not in str(hook.get("command", ""))]
         if kept:
             groups.append({**group, "hooks": kept})
     groups.append({"hooks": [{"type": "command", "command": command, "timeout": HOOK_TIMEOUT_SECONDS}]})
-    updated_hooks: dict = {**hooks, HOOK_EVENT: groups}
+    updated_hooks: dict = {**hooks, event: groups}
     if updated_hooks == hooks:
         return False
     settings_path.parent.mkdir(parents=True, exist_ok=True)
@@ -292,7 +552,7 @@ type Handler = Callable[[argparse.Namespace, Mapping[str, str]], tuple[int, str]
 
 
 def run_detect(options: argparse.Namespace, environ: Mapping[str, str]) -> tuple[int, str]:
-    detected = detect_world(options.directory)
+    detected = detect_world(options.directory, workspace_root(environ))
     return 0, f"{detected[0]}\t{detected[1]}" if detected else ""
 
 
@@ -302,40 +562,65 @@ def run_show(options: argparse.Namespace, environ: Mapping[str, str]) -> tuple[i
     return 0, "\n".join(describe(effective_config(options.directory)))
 
 
+def run_brief(options: argparse.Namespace, environ: Mapping[str, str]) -> tuple[int, str]:
+    if not is_repository(options.directory):
+        raise UsageError(f"{options.directory} is not a git repository.")
+    world, how, _ = resolve_world(options.directory, effective_config(options.directory), environ)
+    return 0, "\n".join(bootstrap_lines(options.directory, world, how, environ))
+
+
 def run_stamp(options: argparse.Namespace, environ: Mapping[str, str]) -> tuple[int, str]:
-    return 0, "\n".join(stamp(options.directory, options.world, options.worlds_file, environ, options.dry_run))
+    worlds_file: Path = options.worlds_file or default_worlds_file(environ)
+    return 0, "\n".join(stamp(options.directory, options.world, worlds_file, environ, options.dry_run))
 
 
 def run_session_context(options: argparse.Namespace, environ: Mapping[str, str]) -> tuple[int, str]:
     # A hook that fails would show an error at every session start; no context is the safe answer.
     try:
-        context: str = session_context(sys.stdin.read())
+        context, notice = session_context(sys.stdin.read(), environ)
+    except Exception:
+        return 0, ""
+    output: dict = {}
+    if context:
+        output["hookSpecificOutput"] = {"hookEventName": SESSION_EVENT, "additionalContext": context}
+    if notice:
+        output["systemMessage"] = notice
+    return 0, json.dumps(output) if output else ""
+
+
+def run_subagent_context(options: argparse.Namespace, environ: Mapping[str, str]) -> tuple[int, str]:
+    try:
+        context: str = subagent_context(sys.stdin.read(), environ)
     except Exception:
         return 0, ""
     if not context:
         return 0, ""
-    return 0, json.dumps({"hookSpecificOutput": {"hookEventName": HOOK_EVENT, "additionalContext": context}})
+    return 0, json.dumps({"hookSpecificOutput": {"hookEventName": SUBAGENT_EVENT, "additionalContext": context}})
 
 
 def run_setup(options: argparse.Namespace, environ: Mapping[str, str]) -> tuple[int, str]:
-    changed: bool = register_hook(options.settings, hook_command())
-    return 0, f"{'Registered' if changed else 'Already registered'}: {HOOK_EVENT} hook in {options.settings}"
+    lines: list[str] = []
+    for event in HOOK_COMMANDS:
+        changed: bool = register_hook(options.settings, hook_command(event), event)
+        lines.append(f"{'Registered' if changed else 'Already registered'}: {event} hook in {options.settings}")
+    return 0, "\n".join(lines)
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name, handler in (("detect", run_detect), ("show", run_show)):
+    for name, handler in (("detect", run_detect), ("show", run_show), ("brief", run_brief)):
         command = commands.add_parser(name)
         command.add_argument("directory", nargs="?", type=Path, default=Path.cwd())
         command.set_defaults(handler=handler)
     stamp_parser = commands.add_parser("stamp")
     stamp_parser.add_argument("directory", type=Path)
     stamp_parser.add_argument("--world", required=True, choices=WORLDS)
-    stamp_parser.add_argument("--worlds-file", type=Path, default=DEFAULT_WORLDS_FILE)
+    stamp_parser.add_argument("--worlds-file", type=Path, default=None)
     stamp_parser.add_argument("--dry-run", action="store_true")
     stamp_parser.set_defaults(handler=run_stamp)
     commands.add_parser("session-context").set_defaults(handler=run_session_context)
+    commands.add_parser("subagent-context").set_defaults(handler=run_subagent_context)
     setup_parser = commands.add_parser("setup")
     setup_parser.add_argument("--settings", type=Path, default=DEFAULT_SETTINGS)
     setup_parser.set_defaults(handler=run_setup)
