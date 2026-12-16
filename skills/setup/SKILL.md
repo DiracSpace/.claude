@@ -46,7 +46,7 @@ Work through each `needed` and `warn` row in order. Say why in one sentence, sho
 | `vault-notes` | The Vault's `Architecture/` notes are the authority the world bootstrap points to. | Clone or pull Personal-Vault (`scripts/clone-workspace.sh`) |
 | `world-hooks` | SessionStart gives each session its world, its paths and its setup gaps. SubagentStart gives each subagent the same map. | `uv run --script ~/.claude/skills/repo-world/scripts/repo_world.py setup` |
 | `install-gate` | Keeps unchecked package versions off the machine (`package-installs.md`). | `uv run --script ~/.claude/skills/safe-install/scripts/package_guard.py setup` |
-| `conventions` | The synced C#, Python and design conventions are thousands of lines. Loaded in every session, they bury the world rules. | `setup_check exclude-conventions`. The `conventions-*.md` rules import them when Claude touches matching code. |
+| `conventions` | The synced C#, Python and design conventions are thousands of lines. Loaded in every session, they bury the world rules. | `setup_check exclude-conventions`. The `conventions-*.md` rules tell Claude to read them when it touches matching code. A rule that still `@`-imports one is reported: an import loads at startup even in a rule scoped by `paths`. |
 | `claude-sync` | Rules and skills from other repositories come from claude-sync. | `claude-sync update`, which the user runs: it is not part of this repository |
 | `clones` | A clone without `claude.world` starts its sessions with an unknown world. | `scripts/clone-workspace.sh` backfills every listed clone. Alternatively, `/repo-world` in each one. |
 

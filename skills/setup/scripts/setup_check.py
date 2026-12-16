@@ -33,7 +33,8 @@ VAULT_FOLDERS = ("EdWire", "Constelutions")
 REQUIRED_TOOLS = ("git", "uv", "gh")
 OPTIONAL_TOOLS = ("pnpm",)
 # Synced from AlexCR97/.claude: thousands of lines that matter only when writing code. The rules
-# conventions-*.md import them from the raw mirror when Claude touches a matching file.
+# conventions-*.md tell Claude to read them from the raw mirror when it touches a matching file. They
+# must never @-import them: an import is expanded at startup even inside a rule scoped by `paths`.
 CONVENTION_RULES = (
     "csharp-conventions.md",
     "python-conventions.md",
@@ -277,7 +278,26 @@ def convention_excludes() -> list[str]:
     return [f"**/rules/external/{CONVENTIONS_SOURCE}/{name}" for name in CONVENTION_RULES]
 
 
-def check_conventions(settings: Mapping) -> Check:
+def convention_imports(home: Path) -> list[str]:
+    """Rules outside rules/external/ that @-import a convention file, which loads it in every session."""
+    rules: Path = home / "rules"
+    if not rules.is_dir():
+        return []
+    found: list[str] = []
+    for rule in sorted(rules.rglob("*.md")):
+        relative: Path = rule.relative_to(rules)
+        if relative.parts[0] == "external":
+            continue
+        try:
+            lines: list[str] = rule.read_text(encoding="utf-8").splitlines()
+        except OSError, UnicodeDecodeError:
+            continue
+        if any(line.startswith("@") and line.rstrip().endswith(CONVENTION_RULES) for line in lines):
+            found.append(f"rules/{relative.as_posix()}")
+    return found
+
+
+def check_conventions(settings: Mapping, home: Path) -> Check:
     excludes = settings.get("claudeMdExcludes", [])
     present: set[str] = set(excludes) if isinstance(excludes, list) else set()
     missing: list[str] = [pattern for pattern in convention_excludes() if pattern not in present]
@@ -287,6 +307,14 @@ def check_conventions(settings: Mapping) -> Check:
             "needed",
             f"{len(missing)} large convention rule(s) still load in every session",
             "setup_check.py exclude-conventions",
+        )
+    imports: list[str] = convention_imports(home)
+    if imports:
+        return Check(
+            "conventions",
+            "needed",
+            f"{', '.join(imports)} @-import(s) a convention file, which loads it in every session",
+            "replace each import with an instruction to read the file, as rules/conventions-*.md do",
         )
     return Check("conventions", "ready", "convention rules load only when Claude touches matching code")
 
@@ -345,7 +373,7 @@ def run_checks(environ: Mapping[str, str], which=shutil.which) -> list[Check]:
         check_vault(root),
         check_world_hooks(settings),
         check_install_gate(settings),
-        check_conventions(settings),
+        check_conventions(settings, home),
         check_claude_sync(home),
         check_clones(root),
     ]

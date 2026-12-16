@@ -73,6 +73,28 @@ def test_exclude_conventions_adds_each_pattern_once(tmp_path):
     assert len(excludes) == 1 + len(setup_check.CONVENTION_RULES)
 
 
+def test_conventions_are_needed_while_a_rule_imports_one(tmp_path):
+    settings = {"claudeMdExcludes": setup_check.convention_excludes()}
+    rules = tmp_path / "rules"
+    (rules / "external" / "alexcr97").mkdir(parents=True)
+    (rules / "external" / "alexcr97" / "index.md").write_text("@./csharp-conventions.md\n")
+    wrapper = rules / "conventions-csharp.md"
+    mirror = "~/.claude/external/AlexCR97/.claude/rules/csharp-conventions.md"
+    wrapper.write_text(f"---\npaths:\n  - '**/*.cs'\n---\n\n@{mirror}\n")
+
+    imported = setup_check.check_conventions(settings, tmp_path)
+    wrapper.write_text(f"Read `{mirror}` first.\n")
+    referenced = setup_check.check_conventions(settings, tmp_path)
+
+    assert imported.status == "needed"
+    assert "rules/conventions-csharp.md" in imported.detail
+    assert referenced.status == "ready"
+
+
+def test_conventions_are_needed_until_excluded(tmp_path):
+    assert setup_check.check_conventions({}, tmp_path).status == "needed"
+
+
 def test_the_root_comes_from_settings_before_the_environment(tmp_path):
     settings = {"env": {"CLAUDE_WORKSPACE_ROOT": str(tmp_path / "a")}}
 
