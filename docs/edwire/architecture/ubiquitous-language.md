@@ -64,3 +64,5 @@ These entries are unverified: they were inferred from the proto file names (`reg
 | **Stage** | development, qa or production | env, environment |
 | **Region** | Deployment region within a stage (for example usc) | location |
 | **Lifecycle** | The devops folder that defines the ApplicationSets for a stage | — |
+| **Environment tier** | What a session may do in a Stage and Region: `nonprod` (development, qa) or `production` | access level |
+| **Tailnet node** | A machine joined to the Tailscale network (the tailnet), such as a Cloud PC | tailnet machine |

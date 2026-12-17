@@ -31,6 +31,7 @@ LOCKFILE_NAMES = (
     "project.assets.json",
     "dotnet-tools.json",
 )
+SCRIPT_LOCK_SUFFIX = ".py.lock"
 # Where a lockfile sits relative to its project folder, when not in the folder itself.
 LOCKFILE_FOLDERS = {"project.assets.json": ("obj",), "dotnet-tools.json": (".config", "")}
 
@@ -73,7 +74,8 @@ def read_lockfile(path: Path) -> list[Package]:
         "project.assets.json": parse_nuget_assets,
         "dotnet-tools.json": parse_dotnet_tools,
     }
-    parser = parsers.get(path.name)
+    # `uv lock --script x.py` writes x.py.lock, in the same format as uv.lock.
+    parser = parsers.get("uv.lock" if path.name.endswith(SCRIPT_LOCK_SUFFIX) else path.name)
     if parser is None:
         raise LockfileError(f"{path.name} is not a supported lockfile; expected one of {', '.join(LOCKFILE_NAMES)}")
     try:

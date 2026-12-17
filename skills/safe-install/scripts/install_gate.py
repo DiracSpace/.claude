@@ -434,6 +434,10 @@ def classify_uv(args: list[str], folder: Path) -> Gate | list[Gate]:
         run = [pinned(extra, pypi_spec, folder)] if extra else []
         if not flags & {"--script", "--no-project"}:
             run.append(Gate("malware", folder, lockfile))
+        elif "--script" in flags and len(words) > 1:
+            # A PEP 723 script locked with `uv lock --script` restores from <script>.lock beside it.
+            script = expand_path(words[1], folder)
+            run.append(Gate("malware", script.parent, (f"{script.name}.lock",)))
         return run or Gate("allow", folder)
     return Gate("allow", folder)
 

@@ -277,6 +277,42 @@ def test_session_context_gives_the_world_bootstrap_with_absolute_paths(tmp_path)
     assert "rules/startup/components.md" in context
 
 
+def test_bootstrap_names_the_worlds_environments_and_tiers(tmp_path):
+    environ = ready_machine(tmp_path)
+    repository = make_repository(tmp_path / "workspace" / "constelutions" / "app")
+    descriptor = tmp_path / "workspace" / "Personal-Vault" / "Constelutions" / "environments.json"
+    descriptor.write_text(
+        json.dumps({"environments": {"local": {"tier": "local"}, "production": {"tier": "production"}}}),
+        encoding="utf-8",
+    )
+
+    context, _ = repo_world.session_context(payload(repository), environ)
+
+    assert "- Environments: local (local), production (production). Reach them only through the remote-env skill" in (
+        context
+    )
+
+
+def test_bootstrap_has_no_environments_line_without_a_descriptor(tmp_path):
+    environ = ready_machine(tmp_path)
+    repository = make_repository(tmp_path / "workspace" / "constelutions" / "app")
+
+    context, _ = repo_world.session_context(payload(repository), environ)
+
+    assert "Environments:" not in context
+
+
+def test_bootstrap_flags_an_invalid_descriptor(tmp_path):
+    environ = ready_machine(tmp_path)
+    repository = make_repository(tmp_path / "workspace" / "constelutions" / "app")
+    descriptor = tmp_path / "workspace" / "Personal-Vault" / "Constelutions" / "environments.json"
+    descriptor.write_text("{not json", encoding="utf-8")
+
+    context, _ = repo_world.session_context(payload(repository), environ)
+
+    assert "is not valid; run the remote-env skill's `check`" in context
+
+
 def test_session_context_says_when_the_world_is_unknown(tmp_path):
     environ = ready_machine(tmp_path)
     repository = make_repository(tmp_path / "workspace" / "misc" / "repo")
