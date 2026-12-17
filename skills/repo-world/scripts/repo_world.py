@@ -81,6 +81,7 @@ WORLD_KEYS = {
 VAULT_FOLDERS = {"edwire": "EdWire", "constelutions": "Constelutions"}
 COMPONENT_RULES = {"edwire": "rules/edwire/components.md", "constelutions": "rules/startup/components.md"}
 STARTING_DOCS = ("overview.md", "ubiquitous-language.md")
+ENVIRONMENTS_FILE = "environments.json"
 
 # Without these a commit fails; the others only add convenience, so their absence is not a gap.
 REQUIRED_KEYS = ("user.name", "user.email")
@@ -306,6 +307,30 @@ def starting_doc(world: str, name: str, environ: Mapping[str, str]) -> Path | No
     return None
 
 
+def environments_line(world: str, environ: Mapping[str, str]) -> str | None:
+    """One line naming the world's remote environments and their tiers, from its private descriptor."""
+    folder: str | None = VAULT_FOLDERS.get(world)
+    if folder is None:
+        return None
+    path: Path = workspace_root(environ) / "Personal-Vault" / folder / ENVIRONMENTS_FILE
+    try:
+        environments: object = json.loads(path.read_text(encoding="utf-8")).get("environments")
+    except FileNotFoundError:
+        return None
+    except OSError, UnicodeDecodeError, json.JSONDecodeError, AttributeError:
+        # This runs inside the SessionStart hook: a bad file must cost one line, never the whole bootstrap.
+        return f"- Environments: {path} is not valid; run the remote-env skill's `check`."
+    if not isinstance(environments, dict) or not environments:
+        return None
+    named: list[str] = [
+        f"{name} ({spec.get('tier', '?')})" if isinstance(spec, dict) else name for name, spec in environments.items()
+    ]
+    return (
+        f"- Environments: {', '.join(named)}. Reach them only through the remote-env skill;"
+        " the tiers are in rules/remote-environments.md."
+    )
+
+
 def repository_docs(directory: Path) -> list[Path]:
     top: str = git(directory, "rev-parse", "--show-toplevel").stdout.strip()
     base: Path = Path(top) if top else directory
@@ -342,6 +367,9 @@ def bootstrap_lines(directory: Path, world: str | None, source: str, environ: Ma
         lines.append(f"- This repository: {path}{'/' if path.is_dir() else ''}")
     if world in COMPONENT_RULES:
         lines.append(f"- Components: {home / COMPONENT_RULES[world]}")
+    environments: str | None = environments_line(world, environ)
+    if environments:
+        lines.append(environments)
     starting: list[str] = [str(path) for name in STARTING_DOCS if (path := starting_doc(world, name, environ))]
     starting += [str(path) for path in own_docs if path.name == "CONTEXT.md"]
     if starting:

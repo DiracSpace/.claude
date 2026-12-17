@@ -62,6 +62,7 @@ flowchart TD
 
 - **`request-flow.md`:** how a request travels in FincaApp and from a Website.
 - **`infrastructure.md`:** which tool owns which part of the server, and where to find a value.
+- **`environments.md`:** Local and Production, their tiers, and how a session reaches Production over Tailscale.
 - **`identity-authentik.md`:** which component signs people in, and which one checks the result.
 - **`captcha-and-email.md`:** the contact-form path from a Website to an email.
 - **`fincaapp.md`:** layout, tenancy and modules.

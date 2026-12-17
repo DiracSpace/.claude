@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Checks and finishes the one-time setup this Claude configuration needs on a machine — the ~/.claude clone, uv and gh, the workspace root, the private worlds file and Vault notes, the world bootstrap and install gate hooks, on-demand convention rules, claude-sync, and each clone's world. Use on a new machine, when a session starts with "Machine setup incomplete", or when the world context is missing at session start.
+description: Checks and finishes the one-time setup this Claude configuration needs on a machine — the ~/.claude clone, uv and gh, the workspace root, the private worlds file and Vault notes, the world bootstrap and install gate hooks, on-demand convention rules, claude-sync, each clone's world, and Tailscale with a secret store for remote environments. Use on a new machine, when a session starts with "Machine setup incomplete", or when the world context is missing at session start.
 argument-hint: "[check]"
 allowed-tools: Read Bash(uv run --script *setup_check.py check*) Bash(git -C * fetch*)
 ---
@@ -49,6 +49,7 @@ Work through each `needed` and `warn` row in order. Say why in one sentence, sho
 | `conventions` | The synced C#, Python and design conventions are thousands of lines. Loaded in every session, they bury the world rules. | `setup_check exclude-conventions`. The `conventions-*.md` rules tell Claude to read them when it touches matching code. A rule that still `@`-imports one is reported: an import loads at startup even in a rule scoped by `paths`. |
 | `claude-sync` | Rules and skills from other repositories come from claude-sync. | `claude-sync update`, which the user runs: it is not part of this repository |
 | `clones` | A clone without `claude.world` starts its sessions with an unknown world. | `scripts/clone-workspace.sh` backfills every listed clone. Alternatively, `/repo-world` in each one. |
+| `remote-env` | The `remote-env` skill reaches each world's remote environments over Tailscale, and keeps database passwords in the OS secret store. Optional: only a warning. | The user installs Tailscale and signs in (`tailscale up`); on Linux, the package that provides `secret-tool`. Install hints only. |
 
 A fix that needs the user, such as the worlds file or a tool install, stays `needed`. Say what they need to do and move on.
 

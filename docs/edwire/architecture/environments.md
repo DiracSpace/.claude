@@ -27,3 +27,14 @@ projects/*.yaml                                       Argo projects (groups of s
 ## Legacy
 
 Some services still deploy through the older classic pipelines, whose configuration lives in a separate legacy DevOps repository. If a service has no folder under `environments/`, check there.
+
+## Reaching an environment
+
+A session reaches live data only through the `remote-env` skill, over Tailscale, with passwords from the OS secret store. The policy is in `rules/remote-environments.md`.
+
+| Stage and Region | Tier | What may run there |
+| --- | --- | --- |
+| development usc, qa usc | `nonprod` | Reads without asking. Inserts and updates after a yes for each statement. Never DDL or destructive statements |
+| production usc | `production` | Read-only, after one approval per session that names it |
+
+Not wired up yet. The Cloud PCs run Windows, which can join a tailnet but cannot serve Tailscale SSH. They need the built-in OpenSSH Server, listening only on the tailnet address, and the employer's approval to install Tailscale.

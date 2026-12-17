@@ -57,7 +57,7 @@ MALWARE = ("malware", False, ())
         ("uv sync --locked", [LOCKFILE]),
         ("uv run pytest", [MALWARE]),
         ("uv run --no-project tool.py", [ALLOW]),
-        ("uv run --script tool.py", [ALLOW]),
+        ("uv run --script tool.py", [MALWARE]),
         ("uv run --script ~/.claude/skills/safe-install/scripts/package_guard.py check uv.lock", []),
         ("uv pip install requests", [DENY]),
         ("uv pip install requests==2.32.3", [("packages", False, ("PyPI:requests@2.32.3",))]),

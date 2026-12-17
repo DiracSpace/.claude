@@ -231,4 +231,43 @@ def test_check_prints_every_area_as_json(tmp_path):
         "conventions",
         "claude-sync",
         "clones",
+        "remote-env",
     ]
+
+
+def tailscale_runner(state: str):
+    def run(command, **kwargs):
+        return subprocess.CompletedProcess(command, 0, json.dumps({"BackendState": state}), "")
+
+    return run
+
+
+def test_remote_env_is_ready_with_tailscale_running_and_secret_tool():
+    check = setup_check.check_remote_env(
+        "Linux", which=lambda tool: f"/usr/bin/{tool}", runner=tailscale_runner("Running")
+    )
+
+    assert check.status == "ready"
+
+
+def test_remote_env_warns_when_tailscale_is_missing():
+    check = setup_check.check_remote_env("Windows", which=lambda tool: None, runner=tailscale_runner("Running"))
+
+    assert check.status == "warn"
+    assert "tailscale is not on PATH" in check.detail
+
+
+def test_remote_env_warns_when_tailscale_is_stopped():
+    check = setup_check.check_remote_env("Windows", which=lambda tool: "/bin/x", runner=tailscale_runner("Stopped"))
+
+    assert check.status == "warn"
+    assert check.fix == "tailscale up"
+
+
+def test_remote_env_warns_without_secret_tool_on_linux():
+    def which(tool):
+        return "/usr/bin/tailscale" if tool == "tailscale" else None
+
+    check = setup_check.check_remote_env("Linux", which=which, runner=tailscale_runner("Running"))
+
+    assert "secret-tool is not on PATH" in check.detail

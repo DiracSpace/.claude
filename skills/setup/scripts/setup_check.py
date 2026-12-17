@@ -18,6 +18,7 @@ import argparse
 import io
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -361,6 +362,33 @@ def check_clones(root: Path | None) -> Check:
     return Check("clones", "ready", "every clone under the world folders has claude.world")
 
 
+def check_remote_env(system: str | None = None, which=shutil.which, runner=subprocess.run) -> Check:
+    """Tailscale and an OS secret store, which the remote-env skill needs. Optional, so gaps only warn."""
+    gaps: list[str] = []
+    fixes: list[str] = []
+    if which("tailscale") is None:
+        gaps.append("tailscale is not on PATH")
+        fixes.append("install Tailscale (tailscale.com/download) and sign in")
+    else:
+        done = runner(["tailscale", "status", "--json"], capture_output=True, text=True, check=False)
+        try:
+            state: str = json.loads(done.stdout).get("BackendState", "") if done.returncode == 0 else ""
+        except json.JSONDecodeError:
+            state = ""
+        if state != "Running":
+            gaps.append(f"Tailscale is {state or 'not running'}")
+            fixes.append("tailscale up")
+    kind: str = system or platform.system()
+    if kind == "Linux" and which("secret-tool") is None:
+        gaps.append("secret-tool is not on PATH, so no password store")
+        fixes.append("install libsecret (the package that provides secret-tool)")
+    elif kind not in ("Linux", "Windows"):
+        gaps.append(f"no supported secret store on {kind}")
+    if gaps:
+        return Check("remote-env", "warn", "; ".join(gaps), "; ".join(fixes))
+    return Check("remote-env", "ready", "Tailscale is running and an OS secret store is available")
+
+
 def run_checks(environ: Mapping[str, str], which=shutil.which) -> list[Check]:
     home: Path = claude_home(environ)
     settings: dict = read_settings(settings_path(environ))
@@ -376,6 +404,7 @@ def run_checks(environ: Mapping[str, str], which=shutil.which) -> list[Check]:
         check_conventions(settings, home),
         check_claude_sync(home),
         check_clones(root),
+        check_remote_env(which=which),
     ]
 
 

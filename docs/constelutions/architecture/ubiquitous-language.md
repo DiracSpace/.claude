@@ -52,6 +52,8 @@ Canonical terms for the Startup world. The rules for this glossary are in `rules
 | **Hermes** | The contact-form relay | `Hermes` repository | A mailer inside a Website | email proxy |
 | **Resend** | The email delivery provider | External | Hermes | |
 | **capToken** | The one-time token from a solved Cap puzzle | Request body | A JWT | captcha token |
+| **Environment tier** | What a session may do in an environment: `local`, `nonprod` or `production` | `rules/remote-environments.md` | The environment's name | access level |
+| **Tailnet node** | A machine joined to the Tailscale network (the tailnet) | Tailscale admin console | A Coolify server, a VPS hostname | tailnet machine |
 
 ## FincaApp
 
