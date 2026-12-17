@@ -28,6 +28,14 @@
       "author": {
         "name": "DiracSpace"
       }
+    },
+    {
+      "name": "security",
+      "source": "./security",
+      "description": "CVE audit of a host over Tailscale SSH, plain-English patch specs, patch review and approved apply. Linux (Debian, Arch).",
+      "author": {
+        "name": "DiracSpace"
+      }
     }
   ]
 }

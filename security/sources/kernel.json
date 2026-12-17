@@ -1,0 +1,8 @@
+{
+  "family": "kernel",
+  "applies_when": "the CVE is in the Linux kernel",
+  "trackers": [
+    {"name": "Linux Safety patchwork", "url": "https://patchwork.kernel.org/project/linux-safety/list/", "use": "Patches under review. Search the list for the CVE or the subsystem."},
+    {"name": "linux-cve-announce", "url": "https://lore.kernel.org/linux-cve-announce/", "use": "The kernel CNA's announcements: affected and fixed kernel versions per stable branch."}
+  ]
+}

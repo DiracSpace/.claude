@@ -1,0 +1,7 @@
+{
+  "family": "debian",
+  "trackers": [
+    {"name": "Debian Security Tracker", "url": "https://security-tracker.debian.org/tracker/{cve}", "use": "Fixed version per release (trixie, bookworm, sid). The authority for what apt can install."},
+    {"name": "Debian security advisories", "url": "https://www.debian.org/security/", "use": "DSAs: the advisory that ships a fix, and which packages it covers."}
+  ]
+}

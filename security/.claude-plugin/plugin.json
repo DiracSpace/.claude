@@ -1,0 +1,8 @@
+{
+  "name": "security",
+  "description": "Check a host against a CVE, write a plain-English patch spec, prepare and review the patch, then apply it over Tailscale SSH after approval. Linux hosts (Debian, Arch).",
+  "version": "0.1.0",
+  "author": {
+    "name": "DiracSpace"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "family": "general",
+  "trackers": [
+    {"name": "NVD", "url": "https://nvd.nist.gov/vuln/detail/{cve}", "use": "CVSS score, vector and CPE ranges."},
+    {"name": "CVE.org", "url": "https://www.cve.org/CVERecord?id={cve}", "use": "The record and its references."},
+    {"name": "The Hacker News", "url": "https://thehackernews.com/search?q={cve}", "use": "News context: exploitation in the wild, affected setups. Often answers 403 to curl; read it with a fetch tool or a search."}
+  ]
+}

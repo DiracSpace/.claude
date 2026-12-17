@@ -1,0 +1,7 @@
+{
+  "family": "arch",
+  "trackers": [
+    {"name": "Arch Security Tracker", "url": "https://security.archlinux.org/{cve}", "use": "Affected and fixed package versions for Arch and derivatives such as CachyOS."},
+    {"name": "Arch Security Tracker (JSON)", "url": "https://security.archlinux.org/{cve}.json", "use": "Same data, machine readable."}
+  ]
+}

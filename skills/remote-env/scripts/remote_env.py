@@ -12,6 +12,12 @@
     secret set|status|delete <world>/<env>/<target>    keep a target's password in the OS secret store
     query [--approved] [--write] [--database D] <world>/<env>/<target> --sql "..."
                                                        run SQL through a Tailscale SSH tunnel, print rows as JSON
+    inspect [--approved] <world>/<env>|local --probe NAME [--arg V]
+                                                       run one shipped read-only host probe, print its output as JSON
+    push [--approved] <world>/<env> --file F --dest CVE/NAME.sh
+                                                       copy a reviewed patch script to the host (scp over Tailscale SSH)
+    run-script [--approved] <world>/<env> --file F --dest CVE/NAME.sh
+                                                       run that script with `sudo -n` after checking its hash and review
 
 Descriptors are private: `<root>/Personal-Vault/<World>/environments.json`, one per world, never holding a secret.
 Passwords live in Windows DPAPI or the Linux Secret Service (`secret_store.py`). `secret set` reads the password
@@ -22,11 +28,17 @@ Tiers:
     nonprod     read-only unless --write; with --write, DDL and destructive statements are refused
     production  refused without --approved; always a read-only session, so the database rejects every write
 
-Exit codes: 0 done, 1 a check found problems or the query failed, 2 bad input, 4 refused by the tier.
+Hosts: `inspect` runs only the probes in `security/scripts/probe.sh`, each a fixed command with a validated argument, so
+there is no free-form shell. `push` and `run-script` are the only host writes; on production they need --approved and a
+`<script>.review.md` whose sha256 matches the script and whose verdict is not Blocked.
+
+Exit codes: 0 done, 1 a check found problems, a query failed or a script exited non-zero, 2 bad input,
+4 refused by the tier.
 """
 
 import argparse
 import getpass
+import hashlib
 import importlib
 import json
 import os
@@ -74,6 +86,32 @@ REMOTE_TIMEOUT_SECONDS = 60
 DATABASE_PATTERN = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}$")
 HOST_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.:_-]*$")
 
+PROBE_SCRIPT = Path(__file__).resolve().parents[3] / "security" / "scripts" / "probe.sh"
+# probe name -> whether it takes an argument. The shell script has one branch per name.
+PROBES: dict[str, bool] = {
+    "os": False,
+    "kernel": False,
+    "package": True,
+    "module": True,
+    "sysctl": True,
+    "listeners": False,
+    "firewall": False,
+    "service": True,
+    "docker-ports": False,
+    "reboot-required": False,
+    "updates": False,
+    "tailscale": False,
+}
+PROBE_ARGUMENT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:@+/-]{0,127}$")
+SCRIPT_DESTINATION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}/[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.sh$")
+REVIEW_HASH = re.compile(r"^sha256:\s*([0-9a-f]{64})\s*$", re.MULTILINE)
+REVIEW_VERDICT = re.compile(r"^verdict:\s*(safe|needs attention|blocked)\s*$", re.MULTILINE | re.IGNORECASE)
+APPLY_TIMEOUT_SECONDS = 1800
+PATCH_FOLDER = "patches"
+HOST_OSES = ("linux",)
+PATCH_ROUTES = ("infra-pr", "manual")
+PROTECTED_KEYS = ("services", "ports", "interfaces")
+
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 
 
@@ -111,6 +149,7 @@ class Environment:
     node: str | None
     ssh_user: str | None
     targets: dict[str, Target] = field(default_factory=dict)
+    host: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -153,7 +192,7 @@ def parse_descriptor(world: str, data: Any) -> tuple[list[Environment], list[str
         if not isinstance(raw, dict):
             problems.append(f"{where}: must be an object")
             continue
-        unknown: set[str] = set(raw) - {"tier", "node", "ssh_user", "targets"}
+        unknown: set[str] = set(raw) - {"tier", "node", "ssh_user", "targets", "host"}
         if unknown:
             problems.append(f"{where}: unknown keys: {', '.join(sorted(unknown))}")
         tier: Any = raw.get("tier")
@@ -167,8 +206,39 @@ def parse_descriptor(world: str, data: Any) -> tuple[list[Environment], list[str
             continue
         targets, target_problems = parse_targets(where, raw.get("targets", {}))
         problems += target_problems
-        environments.append(Environment(world, name, tier, node or None, ssh_user or None, targets))
+        host, host_problems = parse_host(where, raw.get("host"))
+        problems += host_problems
+        environments.append(Environment(world, name, tier, node or None, ssh_user or None, targets, host))
     return environments, problems
+
+
+def parse_host(where: str, raw: Any) -> tuple[dict[str, Any] | None, list[str]]:
+    """The optional `host` block: what the machine is, and what a patch must never touch (SSH, Tailscale)."""
+    if raw is None:
+        return None, []
+    if not isinstance(raw, dict):
+        return None, [f"{where}: host must be an object"]
+    problems: list[str] = []
+    unknown: set[str] = set(raw) - {"os", "distro", "release", "repo", "patch_route", "protected"}
+    if unknown:
+        problems.append(f"{where}: host has unknown keys: {', '.join(sorted(unknown))}")
+    if raw.get("os") not in HOST_OSES:
+        problems.append(f"{where}: host.os must be one of {', '.join(HOST_OSES)}")
+    for key in ("distro", "release"):
+        if key in raw and not is_name(raw[key]):
+            problems.append(f"{where}: host.{key} must be a lowercase name")
+    if "patch_route" in raw and raw["patch_route"] not in PATCH_ROUTES:
+        problems.append(f"{where}: host.patch_route must be one of {', '.join(PATCH_ROUTES)}")
+    if "repo" in raw and not (isinstance(raw["repo"], str) and re.fullmatch(r"[\w.-]+/[\w.-]+", raw["repo"])):
+        problems.append(f"{where}: host.repo must look like owner/name")
+    protected: Any = raw.get("protected", {})
+    if not isinstance(protected, dict) or set(protected) - set(PROTECTED_KEYS):
+        problems.append(f"{where}: host.protected must be an object with only {', '.join(PROTECTED_KEYS)}")
+    else:
+        for key, values in protected.items():
+            if not (isinstance(values, list) and all(isinstance(value, str) and value for value in values)):
+                problems.append(f"{where}: host.protected.{key} must be a list of strings")
+    return (None if problems else dict(raw)), problems
 
 
 def is_name(value: Any) -> bool:
@@ -345,10 +415,14 @@ def ssh_failure(node: Node, stderr: str, fallback: str) -> UsageError:
     return UsageError(f"{fallback}: {stderr.strip() or 'no detail'}")
 
 
-def run_on_node(node: Node, ssh_user: str, command: str, runner: Runner = subprocess.run) -> str:
+def run_on_node(
+    node: Node, ssh_user: str, command: str, runner: Runner = subprocess.run, *, stdin_text: str | None = None
+) -> str:
+    # `input` and `stdin` cannot both be passed to subprocess.run, so a script on stdin replaces the DEVNULL.
+    feed: dict[str, Any] = {"stdin": subprocess.DEVNULL} if stdin_text is None else {"input": stdin_text}
     done = runner(
         ssh_command(node, ssh_user, remote=command),
-        stdin=subprocess.DEVNULL,
+        **feed,
         capture_output=True,
         text=True,
         check=False,
@@ -642,6 +716,203 @@ def require_node(environment: Environment, status: Mapping[str, Any]) -> Node:
     return node
 
 
+# --- host probes and patch scripts ---------------------------------------------------------------------------------
+
+
+def resolve_environment(reference: str, environ: Mapping[str, str]) -> Environment:
+    world, _, name = reference.partition("/")
+    if not world or not name or "/" in name:
+        raise UsageError("use <world>/<env>, such as constelutions/production")
+    environment: Environment = find_environment(world, name, environ)
+    if environment.node is None or environment.ssh_user is None:
+        raise UsageError(f"{reference} has no node to reach; for this machine use `local`")
+    return environment
+
+
+def gate_host(environment: Environment, *, approved: bool) -> None:
+    if environment.tier == "production" and not approved:
+        raise RefusedError(
+            f"{environment.world}/{environment.name} is production: ask the user once this session, naming it,"
+            " then pass --approved"
+        )
+
+
+def validate_probe(probe: str, argument: str | None) -> None:
+    if probe not in PROBES:
+        raise UsageError(f"unknown probe {probe!r} (known: {', '.join(PROBES)})")
+    if PROBES[probe] and argument is None:
+        raise UsageError(f"the {probe} probe needs --arg")
+    if not PROBES[probe] and argument is not None:
+        raise UsageError(f"the {probe} probe takes no --arg")
+    if argument is not None and not PROBE_ARGUMENT.match(argument):
+        raise UsageError("--arg may hold letters, digits and . _ : @ + / - only, and must not start with a dash")
+
+
+def inspect_host(
+    reference: str,
+    probe: str,
+    argument: str | None,
+    *,
+    approved: bool,
+    environ: Mapping[str, str],
+    status: Mapping[str, Any] | None = None,
+    runner: Runner = subprocess.run,
+) -> dict[str, Any]:
+    """Run one shipped probe on the host, or on this machine for `local`. Read-only by construction."""
+    validate_probe(probe, argument)
+    try:
+        script: str = PROBE_SCRIPT.read_text(encoding="utf-8")
+    except OSError as error:
+        raise UsageError(f"cannot read the probe script {PROBE_SCRIPT}: {error}") from error
+    words: list[str] = [probe] if argument is None else [probe, argument]
+    if reference == "local":
+        done = runner(
+            ["bash", "-s", "--", *words], input=script, capture_output=True, text=True, check=False, timeout=60
+        )
+        if done.returncode != 0:
+            raise QueryError(f"the {probe} probe failed locally: {done.stderr.strip() or 'no detail'}")
+        return {"where": "local", "probe": probe, "arg": argument, "output": done.stdout}
+    environment: Environment = resolve_environment(reference, environ)
+    gate_host(environment, approved=approved)
+    node: Node = require_node(environment, status if status is not None else tailscale_status(runner))
+    command: str = "bash -s -- " + " ".join(shlex.quote(word) for word in words)
+    output: str = run_on_node(node, environment.ssh_user or "", command, runner, stdin_text=script)
+    return {
+        "where": f"{environment.world}/{environment.name}",
+        "tier": environment.tier,
+        "probe": probe,
+        "arg": argument,
+        "output": output,
+    }
+
+
+def reviewed_hash(path: Path) -> str:
+    """The script's sha256, once `<script>.review.md` records that same hash with a verdict other than Blocked."""
+    if not path.is_file():
+        raise UsageError(f"{path} is not a file")
+    digest: str = hashlib.sha256(path.read_bytes()).hexdigest()
+    review: Path = path.with_name(path.name + ".review.md")
+    if not review.is_file():
+        raise RefusedError(f"{path.name} has no review: run the patch-review skill first")
+    text: str = review.read_text(encoding="utf-8")
+    recorded: re.Match[str] | None = REVIEW_HASH.search(text)
+    if recorded is None or recorded.group(1) != digest:
+        raise RefusedError(f"{path.name} changed since its review: run the patch-review skill again")
+    verdict: re.Match[str] | None = REVIEW_VERDICT.search(text)
+    if verdict is None:
+        raise RefusedError(f"{review.name} has no verdict line (Safe, Needs attention or Blocked)")
+    if verdict.group(1).lower() == "blocked":
+        raise RefusedError(f"the review of {path.name} is Blocked: fix the script and review it again")
+    return digest
+
+
+def script_destination(destination: str) -> str:
+    if not SCRIPT_DESTINATION.match(destination):
+        raise UsageError("--dest must look like CVE-2026-1234/apply.sh")
+    return f"{PATCH_FOLDER}/{destination}"
+
+
+def scp_command(node: Node, ssh_user: str, source: Path, remote_path: str) -> list[str]:
+    """`scp` with the same options as `ssh_command`: Tailscale identity, no agent, no ssh config."""
+    base: list[str] = ssh_command(node, ssh_user)
+    return ["scp", *base[1:-1], "-q", str(source), f"{base[-1]}:{remote_path}"]
+
+
+def patch_target(reference: str, environ: Mapping[str, str], approved: bool) -> Environment:
+    if reference == "local":
+        raise UsageError("patch scripts run on this machine by hand: the user runs them, not the runner")
+    environment: Environment = resolve_environment(reference, environ)
+    gate_host(environment, approved=approved)
+    return environment
+
+
+def push_script(
+    reference: str,
+    file: str,
+    destination: str,
+    *,
+    approved: bool,
+    environ: Mapping[str, str],
+    status: Mapping[str, Any] | None = None,
+    runner: Runner = subprocess.run,
+) -> dict[str, Any]:
+    """Copy a reviewed script to `~/patches/<destination>` on the host (mode 700) and prove the copy is identical."""
+    remote_path: str = script_destination(destination)
+    environment: Environment = patch_target(reference, environ, approved)
+    # Absolute, so a file name starting with a dash can never be read by scp as an option.
+    path = Path(file).resolve()
+    digest: str = reviewed_hash(path)
+    node: Node = require_node(environment, status if status is not None else tailscale_status(runner))
+    ssh_user: str = environment.ssh_user or ""
+    folder: str = remote_path.rsplit("/", 1)[0]
+    run_on_node(node, ssh_user, f"umask 077 && mkdir -p {shlex.quote(folder)}", runner)
+    method: str = "scp"
+    done = runner(
+        scp_command(node, ssh_user, path, remote_path),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=REMOTE_TIMEOUT_SECONDS,
+    )
+    if done.returncode != 0:
+        if sign_in_hint(done.stderr):
+            raise ssh_failure(node, done.stderr, "scp failed")
+        # Tailscale SSH may refuse the SFTP subsystem that current scp uses: stream the file through ssh instead.
+        method = "ssh"
+        run_on_node(
+            node,
+            ssh_user,
+            f"umask 077 && cat > {shlex.quote(remote_path)}",
+            runner,
+            stdin_text=path.read_text(encoding="utf-8"),
+        )
+    quoted: str = shlex.quote(remote_path)
+    listing: str = run_on_node(node, ssh_user, f"chmod 700 {quoted} && sha256sum {quoted}", runner)
+    remote_digest: str = listing.split()[0] if listing.split() else ""
+    if remote_digest != digest:
+        raise QueryError(f"the copy on {node.name} differs from the reviewed script; nothing was run")
+    return {
+        "where": f"{environment.world}/{environment.name}",
+        "path": f"~/{remote_path}",
+        "sha256": digest,
+        "method": method,
+    }
+
+
+def run_script(
+    reference: str,
+    file: str,
+    destination: str,
+    *,
+    approved: bool,
+    environ: Mapping[str, str],
+    status: Mapping[str, Any] | None = None,
+    runner: Runner = subprocess.run,
+) -> int:
+    """Run the pushed script with `sudo -n`, only when the host's copy still has the reviewed hash. Output streams."""
+    remote_path: str = script_destination(destination)
+    environment: Environment = patch_target(reference, environ, approved)
+    digest: str = reviewed_hash(Path(file))
+    node: Node = require_node(environment, status if status is not None else tailscale_status(runner))
+    quoted: str = shlex.quote(remote_path)
+    check_line: str = shlex.quote(f"{digest}  {remote_path}")
+    command: str = f"echo {check_line} | sha256sum --check --status && sudo -n bash {quoted}"
+    try:
+        done = runner(
+            ssh_command(node, environment.ssh_user or "", remote=command),
+            stdin=subprocess.DEVNULL,
+            check=False,
+            timeout=APPLY_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise QueryError(
+            f"{remote_path} was still running on {node.name} after {APPLY_TIMEOUT_SECONDS} s and the local ssh was"
+            " stopped: look at the host before running anything else"
+        ) from error
+    return int(done.returncode)
+
+
 # --- list and check ------------------------------------------------------------------------------------------------
 
 
@@ -667,6 +938,7 @@ def list_environments(
                     "tier": environment.tier,
                     "node": environment.node,
                     "online": node.online if node else None,
+                    "host": environment.host,
                     "targets": {
                         target.name: {
                             "kind": target.kind,
@@ -761,6 +1033,17 @@ def parse_arguments(arguments: Sequence[str]) -> argparse.Namespace:
     run.add_argument("--database", help="another database on the target's instance (default: the target's own)")
     run.add_argument("--approved", action="store_true", help="the user approved this production environment")
     run.add_argument("--write", action="store_true", help="allow a non-destructive write (local and nonprod only)")
+    probe = verbs.add_parser("inspect")
+    probe.add_argument("reference", help="<world>/<env>, or local for this machine")
+    probe.add_argument("--probe", required=True, choices=sorted(PROBES))
+    probe.add_argument("--arg", help="the package, module, sysctl key or service the probe looks at")
+    probe.add_argument("--approved", action="store_true", help="the user approved this production environment")
+    for name in ("push", "run-script"):
+        patch = verbs.add_parser(name)
+        patch.add_argument("reference", help="<world>/<env>")
+        patch.add_argument("--file", required=True, help="the reviewed script on this machine")
+        patch.add_argument("--dest", required=True, help="CVE-2026-1234/apply.sh, under ~/patches on the host")
+        patch.add_argument("--approved", action="store_true", help="the user approved this production environment")
     return parser.parse_args(arguments)
 
 
@@ -783,6 +1066,24 @@ def main(arguments: Sequence[str] | None = None) -> int:
         if options.verb == "secret":
             print(secret_command(options.action, options.reference, environ, store))
             return 0
+        if options.verb == "inspect":
+            print(
+                json.dumps(
+                    inspect_host(
+                        options.reference, options.probe, options.arg, approved=options.approved, environ=environ
+                    ),
+                    indent=2,
+                )
+            )
+            return 0
+        if options.verb == "push":
+            pushed = push_script(
+                options.reference, options.file, options.dest, approved=options.approved, environ=environ
+            )
+            print(json.dumps(pushed, indent=2))
+            return 0
+        if options.verb == "run-script":
+            return run_script(options.reference, options.file, options.dest, approved=options.approved, environ=environ)
         result = query(
             options.reference,
             options.sql,
