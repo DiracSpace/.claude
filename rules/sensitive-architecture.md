@@ -1,25 +1,34 @@
-# Sensitive architecture stays in the Vault
+# This repository is public: nothing about how the worlds are built
 
-Every repository in this config is public. Its documents, commit messages, pull requests and issues are public too. Treat architecture detail as a map for an attacker.
+`DiracSpace/.claude` is a **public** repository. This is a fact, not something to check: never run `gh` to confirm it. Everything committed, pushed or posted in a pull request, issue or commit message is world-readable, and history keeps it for good. The aim is that a stranger reading it learns nothing that helps them map or enter the user's networks.
 
-## Never write in a public place
+## What never goes in
 
-- how the server, network or hosting is built, hardened, patched or monitored;
-- security controls, their limits and thresholds, or how to get around them;
-- known gaps, weaknesses, incidents or vulnerability fixes;
-- hostnames, addresses, accounts, keys, secret names or values, and customer names;
-- internals of a security product, such as detection logic, defaults or maturity gaps.
+Examples, test fixtures, `EXAMPLE.md` files, skill text, docs, comments, commit messages and pull request bodies all count.
 
-A public document names the component, the folder and where to look. It stops there.
+- **How a world is built or connected:** diagrams of any kind (Mermaid, ASCII, images), component maps, request or access flows, deployment chains, network layout.
+- **What runs there, by name and version:** services, products, databases, identity, proxy, deployment and admin tools, kernel, distro release, packages.
+- **Where things are:** hostnames, addresses, domains, ports, regions, the map from a stage or region to a real environment.
+- **How access and secrets work:** the admin path, where secrets are stored, which product signs users in.
+- **The state of a host:** CVE status, mitigations, firewall posture, what is or is not installed, probe or command output.
+- **Secret values.** Environment variable *names* are fine; their values never are.
 
-## Where the detail goes
+## What goes instead
 
-Write it in `Personal-Vault/<World>/Architecture/`. The Vault is the private repository at `<root>/Personal-Vault/`, next to the world folders (`workspaces.md`). `<World>` is `EdWire` or `Constelutions`. Read the Vault first when a task needs the detail. Never copy its contents into a public repository, a commit message, a pull request or an issue.
+- A role word: "the identity provider", "the server", "the proxy".
+- A placeholder: `<world>/<env>`, `CVE-2026-0001`, `6.1.100`, `example.com`, `192.0.2.1`. Invent values; never copy a real one into a fixture.
+- A pointer: `details: Personal-Vault/<World>/Architecture/<note>.md`.
 
-## When unsure
+The detail goes in `Personal-Vault/<World>/Architecture/` (`<root>/Personal-Vault/`, see `workspaces.md`). The World bootstrap names those notes at session start; read them for debugging. Never copy their contents into a public place.
 
-Treat the detail as sensitive. Write it in the Vault, and put a one-line pointer in the public document. Ask the user when the line is unclear.
+## Before every commit, push or pull request text
+
+1. Read the whole diff, and the message you are about to write, against the list above. A line that fits any category moves to the Vault and leaves a pointer.
+2. When unsure, treat it as sensitive and ask the user.
+3. Say in the reply that you checked, and what you moved or removed.
+
+The public docs under `docs/<world>/architecture/` stay at their current level of detail. Do not add to them beyond it.
 
 ## If it leaks
 
-Do not try to hide it. Tell the user at once. Removing a commit from GitHub is not enough: the commit can stay reachable by its hash, so the user may need GitHub Support to purge it.
+Do not try to hide it. Tell the user at once, naming the commit. Removing a commit from GitHub is not enough: it can stay reachable by its hash, and a rewrite needs a force-push, which is the user's decision. They may need GitHub Support to purge it.

@@ -147,6 +147,14 @@ def test_hooks_are_found_in_settings():
     assert setup_check.check_install_gate({}).status == "needed"
 
 
+def test_public_guard_check_needs_the_hook_in_pre_tool_use():
+    registered = {
+        "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"command": "uv run --script y/public_guard.py hook"}]}]}
+    }
+    assert setup_check.check_public_guard(registered).status == "ready"
+    assert setup_check.check_public_guard({}).status == "needed"
+
+
 def test_missing_vault_notes_are_listed(tmp_path):
     (tmp_path / "Personal-Vault" / "EdWire" / "Architecture").mkdir(parents=True)
 
@@ -228,6 +236,7 @@ def test_check_prints_every_area_as_json(tmp_path):
         "vault-notes",
         "world-hooks",
         "install-gate",
+        "public-guard",
         "conventions",
         "claude-sync",
         "clones",
