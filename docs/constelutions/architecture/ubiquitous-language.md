@@ -5,26 +5,26 @@ Canonical terms for the Startup world. The rules for this glossary are in `rules
 - **Ambiguous terms.** When a term appears in the first table, ask which meaning the user intends.
 - **New terms.** Add a term only after the user agrees.
 - **Aliases** are words the user has used. Map them to the canonical term and restate it once.
-- **Private terms.** Security and operations terms are in `Personal-Vault/Constelutions/Architecture/`.
+- **Private terms.** Security and operations terms are in `Personal-Vault/Constelutions/Architecture/`. Role keys such as `login` name a role; the product behind each is in the Vault role map (`infrastructure.md`).
 
 ## Ambiguous terms
 
 | Term | Context | Meaning | Where it lives | Not to be confused with | Aliases |
 | --- | --- | --- | --- | --- | --- |
-| **Project** | FincaApp | One operation, for example a ranch, inside an Organization | `AccessControl` module | Coolify project | farm, site |
-| **Project** | Coolify | A group of services in Coolify | `vps/tofu` | FincaApp Project | |
-| **Module** | FincaApp | A bounded context of the Backend | `Backend/FincaApp.<Module>.*` | Ansible role | feature, plugin |
-| **Ansible role** | Infra | A unit of server configuration | `vps/ansible/roles/` | FincaApp Module, FincaApp Role | role |
-| **Role** | FincaApp | A named set of permissions for a member | `AccessControl` | Ansible role | |
+| **Project** | FincaApp | One operation, for example a ranch, inside an Organization | `AccessControl` module | Deployment-platform project | farm, site |
+| **Project** | Deployment platform | A group of services in the deployment platform | `iac` code | FincaApp Project | |
+| **Module** | FincaApp | A bounded context of the Backend | `Backend/FincaApp.<Module>.*` | Server-config role | feature, plugin |
+| **Server-config role** | Infra | A unit of server configuration | `server-config` code | FincaApp Module, FincaApp Role | role |
+| **Role** | FincaApp | A named set of permissions for a member | `AccessControl` | Server-config role | |
 | **Producer** | Hermes | A Website declared in the Hermes settings | Hermes settings | A message-queue producer | site entry |
-| **Cap** | Captcha | The shared proof-of-work captcha service | Deployed from `infra` | A rate limit | captcha |
-| **Service** | Coolify | One deployment made from a compose file | `vps/tofu` | A Marketing "Servicio" | |
+| **Captcha service** (`captcha`) | Captcha | The shared proof-of-work captcha service | Deployed from `infra` | A rate limit | captcha |
+| **Service** | Deployment platform | One deployment made from a compose file | `iac` code | A Marketing "Servicio" | |
 | **Job** | Orbit | One unit of work with a type | `SDKs/libs/Orbit` | The `FincaApp.Jobs` process | task |
 | **Jobs** | FincaApp | The background process that runs Orbit workflows | `Backend/FincaApp.Jobs` | An Orbit Job | worker |
 | **Reminder** | FincaApp Planning | A timed alert attached to a Calendar event | `Planning` module | Notification | |
 | **Notification** | FincaApp Planning | The message a person receives | `Planning` module | Reminder | |
-| **Plan** | OpenTofu | The saved list of changes from `tofu plan` | `*.tfplan` files | Feeding plan | |
-| **Feeding plan** | FincaApp Livestock | Ordered stages of Diet and days for a Pen | `Livestock` module | OpenTofu plan | plan de alimentación |
+| **Plan** | Infrastructure-as-code | The saved list of changes from a plan run | Plan files, never printed | Feeding plan | |
+| **Feeding plan** | FincaApp Livestock | Ordered stages of Diet and days for a Pen | `Livestock` module | Infrastructure plan | plan de alimentación |
 | **Repository** | Websites | A typed JSON data module for a page section | `src/repositories/` | A git repository | |
 
 ## Components
@@ -43,17 +43,17 @@ Canonical terms for the Startup world. The rules for this glossary are in `rules
 
 | Term | Meaning | Where it lives | Not to be confused with | Aliases |
 | --- | --- | --- | --- | --- |
-| **Coolify** | The self-hosted platform that deploys containers | On the server | GitHub Pages | PaaS |
-| **OpenTofu** | The tool that declares DNS and Coolify resources | `vps/tofu` | Terraform | tofu, terraform |
-| **Ansible** | The tool that sets up the server | `vps/ansible` | OpenTofu | |
+| **Deployment platform** (`deploy`) | The self-hosted platform that deploys containers | On the server | GitHub Pages | PaaS |
+| **Infrastructure-as-code tool** (`iac`) | The tool that declares DNS and deployment-platform resources | `infra` repository | Server configuration tool | |
+| **Server configuration tool** (`server-config`) | The tool that sets up the server | `infra` repository | Infrastructure-as-code tool | |
 | **Runbook** | One folder that explains one fixed problem | `docs/runbooks/` | An ADR | playbook |
 | **ADR** | A record of one decision with a status | `docs/adr/` | A runbook | decision record |
-| **Authentik** | The identity provider | Platform Service | Hermes | IdP, SSO |
+| **Identity provider** (`login`) | Signs people in | Platform Service | Relay | IdP, SSO |
 | **Hermes** | The contact-form relay | `Hermes` repository | A mailer inside a Website | email proxy |
-| **Resend** | The email delivery provider | External | Hermes | |
-| **capToken** | The one-time token from a solved Cap puzzle | Request body | A JWT | captcha token |
+| **Email provider** (`mail`) | The email delivery provider | External | Relay | |
+| **Captcha token** | The one-time token from a solved captcha puzzle | Request body | A session token | |
 | **Environment tier** | What a session may do in an environment: `local`, `nonprod` or `production` | `rules/remote-environments.md` | The environment's name | access level |
-| **Tailnet node** | A machine joined to the Tailscale network (the tailnet) | Tailscale admin console | A Coolify server, a VPS hostname | tailnet machine |
+| **Private-network node** (`private-network`) | A machine joined to the private network | The Vault role map | A deployment-platform server | |
 
 ## FincaApp
 

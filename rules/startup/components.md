@@ -20,7 +20,7 @@ Constelutions code has nine kinds of component. Name the kind before you reason 
 
 - **One Proxy in front of one Backend API.** A client calls the Proxy. It never calls the Backend API directly.
 - **Generated clients.** The Flutter apps use an API client generated from OpenAPI. Regenerate it. Do not edit it.
-- **Same name, different component.** "Jobs" can mean the FincaApp Jobs process or an Orbit Job. "Project" can mean a FincaApp Project or a Coolify project. Ask (`terminology.md`).
+- **Same name, different component.** "Jobs" can mean the FincaApp Jobs process or an Orbit Job. "Project" can mean a FincaApp Project or a deployment-platform project. Ask (`terminology.md`).
 - **Code beats README.** Several READMEs have drifted. Read the code, the ADRs and `CONTEXT.md` first.
 - **Private detail.** Security and operations detail is in `Personal-Vault/Constelutions/Architecture/`. Read it when it exists. Never copy it into a public repository, a commit message or a pull request.
 - **Further reading.** `docs/constelutions/architecture/overview.md` lists the topic documents.

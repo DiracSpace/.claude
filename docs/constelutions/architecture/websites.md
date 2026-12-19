@@ -62,6 +62,6 @@ Blog voice: first person plural, plain and practical. Example tagline: "Insights
 
 | Spec | Subject |
 | --- | --- |
-| `specs/contact-form-anti-spam.md` | The first design used a local mailer. An amendment moves the work to Cap and Hermes. |
+| `specs/contact-form-anti-spam.md` | The first design used a local mailer. An amendment moves the work to the captcha service and the Relay. |
 
 The README of the marketing site has drifted. The first section is current. The closing captcha section is old.
