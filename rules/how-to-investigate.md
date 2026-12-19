@@ -19,7 +19,7 @@ Every file belongs to exactly one architectural component: in EdWire, an Applica
 ## 3. Establish current behavior, in this order
 
 1. **Code on the current branch.** Read the actual code path: entry point, handler, mapping, persistence. Cite files.
-2. **Configuration.** In the Startup world, the effective value comes from the OpenTofu code and the Coolify service in the `infra` repository, not from `appsettings*.json` defaults. For EdWire, the effective value for an environment comes from the devops repository (see `docs/edwire/architecture/environments.md`), not from `appsettings*.json` defaults.
+2. **Configuration.** In the Startup world, the effective value comes from the infrastructure-as-code (`iac`) and the deployment platform (`deploy`) in the `infra` repository, not from `appsettings*.json` defaults. For EdWire, the effective value for an environment comes from the devops repository (see `docs/edwire/architecture/environments.md`), not from `appsettings*.json` defaults.
 3. **Runtime data.** Only read-only, and only under the user's existing rules for environment access.
 4. **Git history, last.** Use it to explain *why* or *since when*, never to establish *what* the code does. See `git-investigation.md`.
 
@@ -27,7 +27,7 @@ Every file belongs to exactly one architectural component: in EdWire, an Applica
 
 Before asking the user to do anything by hand, such as registering a redirect, creating a user, setting a secret or provisioning an environment, look for where it is already provisioned:
 
-- **Startup:** the `infra` repository (OpenTofu under `vps/tofu/` and `fincaapp/tofu/`, Ansible under `vps/ansible/`, runbooks), and the Vault notes on identity and infrastructure.
+- **Startup:** the `infra` repository (its `iac` and `server-config` code and runbooks; the folders are in the Vault role map, `Constelutions/Architecture/infrastructure.md`), and the Vault notes on identity and infrastructure.
 - **EdWire:** `eg-platform-devops` and `eg-terraform-*`, and the Vault notes.
 
 Propose the code change or script that provisions it there first. Ask for a manual step only when no such path exists, and say what you searched.
