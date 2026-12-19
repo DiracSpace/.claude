@@ -274,6 +274,17 @@ def check_install_gate(settings: Mapping) -> Check:
     )
 
 
+def check_public_guard(settings: Mapping) -> Check:
+    if any("public_guard.py" in command for command in hook_commands(settings).get("PreToolUse", [])):
+        return Check("public-guard", "ready", "public_guard.py runs before commits, pushes and pull request text")
+    return Check(
+        "public-guard",
+        "needed",
+        "the public repository guard is not registered",
+        "uv run --script ~/.claude/skills/public-guard/scripts/public_guard.py register",
+    )
+
+
 def convention_excludes() -> list[str]:
     """Globs, not absolute paths: they match on every OS and survive a moved home folder."""
     return [f"**/rules/external/{CONVENTIONS_SOURCE}/{name}" for name in CONVENTION_RULES]
@@ -401,6 +412,7 @@ def run_checks(environ: Mapping[str, str], which=shutil.which) -> list[Check]:
         check_vault(root),
         check_world_hooks(settings),
         check_install_gate(settings),
+        check_public_guard(settings),
         check_conventions(settings, home),
         check_claude_sync(home),
         check_clones(root),
