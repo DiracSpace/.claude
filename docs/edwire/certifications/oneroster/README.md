@@ -8,6 +8,7 @@ finding regressions after a change. Read it before changing anything that touche
 | --- | --- |
 | `conformance-v1p1.md` | The change touches the v1.1 binding, its scopes or its CSV export. |
 | `conformance-v1p2.md` | The change touches v1.2: its three services, error format or paging. |
+| `ims-admin-vs-provider.md` | You must decide whether a failure is in IMS Admin or in the provider, or which credential to use. |
 | `scopes-and-tokens.md` | A token request fails, a scope is added or renamed, or the provider answers 401 or 403. |
 | `smoke-suite.md` | You must prove a change, find a regression, or extend the checks. The suite lives in `eg-automation`. |
 | `troubleshooting.md` | The suite or a consumer fails and you have the symptom but not the cause. |
@@ -20,6 +21,7 @@ finding regressions after a change. Read it before changing anything that touche
 | Instances, connections and API clients (the Tenant API side) | `eg-platform-saas`: `backend/EG.Services.IMSAdmin` |
 | Tokens, scopes and the IMS API resource | `eg-platform-saas`: `backend/EG.Services.Identity` (seed in `Infrastructure/Seed/Common.cs`, `ApiResourceSeeder.cs`) |
 | Database model regression test for both versions | `IMSAdmin.Api.Tests`: `OneRosterModelMetadata_Tests.cs` and `Golden/v1p1.model.txt`, `Golden/v1p2.model.txt` |
+| DNS, hostnames and edge routing (hostname level only) | `eg-terraform-cloudflare` |
 | The smoke suite and its reusable client | `eg-automation`: `oneroster_smoke/` and `Core/Python/OneRoster/` |
 | Private details for the test environments | `Personal-Vault/EdWire/Instances for Testing.md` and `Personal-Vault/EdWire/Architecture/` |
 

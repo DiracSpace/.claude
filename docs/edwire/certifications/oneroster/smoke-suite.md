@@ -32,7 +32,7 @@ Data Sync job. Before the first run in a session, ask the developer for:
 
 | Step | Proves |
 | --- | --- |
-| Preflight | The instance is created (sample data, General Purpose tier) and `Provisioned`, with the right version and endpoints |
+| Preflight | The instance is created with sample data and `Provisioned`, with the right version and endpoints |
 | Client | A client is created with every scope, and a token for `roster-core.readonly` is issued |
 | Data | The provider serves users (after a reset, when asked) |
 | Reads | 401 without a token, refusal on another instance, core collections, demographics, `roster.readonly` reads, paging, `fields`, `filter` |
@@ -87,7 +87,7 @@ the reason text to a cause.
 ## Design decisions to keep
 
 - **One token per scope** (see `scopes-and-tokens.md`).
-- **No IMS Admin connection test.** It tests with the connection's shared client, not the suite's client, so the suite's own
-  steps cover the same ground instead. Details: `Personal-Vault/EdWire/Architecture/OneRoster token mechanics.md`.
+- **No IMS Admin connection test.** It does not use the suite's client, so the suite's own steps cover the same ground
+  instead. Details: `Personal-Vault/EdWire/Architecture/OneRoster token mechanics.md`.
 - **Self-provisioned and self-cleaning.** The instance is named `oneroster-smoke-<version>` and reused or deleted whoever
   made it, so use that name for nothing else. Smoke clients older than an hour are swept at the start of each run.
