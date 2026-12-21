@@ -20,6 +20,14 @@ The EdGraph platform has six kinds of component. Name the kind before reasoning 
 - **Enrollment is its own repository.** It has its own gRPC Service and HttpAggregator. Core platform code reaches it over gRPC from the Tenant HttpAggregator.
 - **Further reading.** For request flow, layering and secrets, read `docs/edwire/architecture/` (`workspaces.md` gives the path).
 
+## OneRoster certification
+
+OneRoster v1.1 and v1.2 conformance, scopes and tokens, the `eg-automation` OneRoster smoke suite and its troubleshooting are in `docs/edwire/certifications/oneroster/` (`workspaces.md` gives the path). Read `README.md` there before changing the OneRoster provider, its scopes, IMS Admin's instances and clients, or the identity seed for the IMS API resource.
+
+- **Prove OneRoster work with the suite.** After a change that can affect OneRoster, run `oneroster-smoke` from `eg-automation` for each version the change touches (`smoke-suite.md`, "Prove a change"). It is also how to find a regression: compare the step table with the last green run.
+- **The suite is code to maintain.** Extend it with the change, keep its test double as strict as the provider, and push the `eg-automation` branch before running the job.
+- **Private specifics** (the test tenant, connection and data fixes) are in the Vault, never in these docs.
+
 ## Changing `eg-platform-packages-backend`
 
 The repository is .NET 10 focused. `main` is the primary line (`10.x`, `net10.0`); .NET 8 (`8.x`, `net8.0`, branch `support/net8`) is extended support that follows afterwards, so services that cannot upgrade yet keep receiving the change.
