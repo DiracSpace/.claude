@@ -250,7 +250,7 @@ def check_world_hooks(settings: Mapping) -> Check:
     commands: dict[str, list[str]] = hook_commands(settings)
     missing: list[str] = [
         event
-        for event in ("SessionStart", "SubagentStart")
+        for event in ("SessionStart", "SubagentStart", "CwdChanged")
         if not any("repo_world.py" in command for command in commands.get(event, []))
     ]
     if missing:
@@ -260,7 +260,7 @@ def check_world_hooks(settings: Mapping) -> Check:
             f"not registered: {', '.join(missing)}",
             "uv run --script ~/.claude/skills/repo-world/scripts/repo_world.py setup",
         )
-    return Check("world-hooks", "ready", "SessionStart and SubagentStart run repo_world.py")
+    return Check("world-hooks", "ready", "SessionStart, SubagentStart and CwdChanged run repo_world.py")
 
 
 def check_install_gate(settings: Mapping) -> Check:

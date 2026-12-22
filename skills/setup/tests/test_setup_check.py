@@ -142,7 +142,7 @@ def test_hooks_are_found_in_settings():
         }
     }
 
-    assert setup_check.check_world_hooks(settings).detail == "not registered: SubagentStart"
+    assert setup_check.check_world_hooks(settings).detail == "not registered: SubagentStart, CwdChanged"
     assert setup_check.check_install_gate(settings).status == "ready"
     assert setup_check.check_install_gate({}).status == "needed"
 

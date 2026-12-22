@@ -11,7 +11,7 @@ Each clone keeps its own facts in its local git config (`git config --local`, st
 
 ## How to use them
 
-- **gh.** Run each call as the repository's account: `GH_TOKEN=$(gh auth token --user <account>) gh ...` in bash, or `$env:GH_TOKEN = gh auth token --user <account>; gh ...` in PowerShell. Never `gh auth switch`: it changes the account for every shell on the machine.
+- **gh.** The SessionStart and CwdChanged hooks export `GH_TOKEN` for the repository's account, so every `gh` call, including one a skill script makes, runs as it. "Repository not found" usually means the wrong account: check `gh api user --jq .login`. A call that targets another owner's repository (`gh -R <owner>/<repo>`) or follows a failure needs its own prefix: `GH_TOKEN=$(gh auth token --user <account>) gh ...` in bash, or `$env:GH_TOKEN = gh auth token --user <account>; gh ...` in PowerShell. When the hook says `gh` has no login for the account, ask the user to run the login command it names before the first `gh` call. Never `gh auth switch`: it changes the account for every shell on the machine.
 - **Tickets.** With no context set for the session, pass `claude.ticket-context` to `ticket-context` before the first ticket-* skill, and say so.
 - **Identity.** When a commit fails with `Author identity unknown`, or the hook says `user.email` does not come from the repository, run `/repo-world`. Never invent a name or email, and never write `--global`: one global identity is wrong for at least one world.
 - **Writes ask first.** Setting any key shows the exact `git config --local` command and waits for a yes.
