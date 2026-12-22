@@ -1,6 +1,6 @@
 ---
 name: repo-world
-description: Shows or sets the current repository's world (edwire, constelutions, personal, vault), git identity, gh account and ticket context, kept in the repository's own local git config, and prints the world bootstrap (where the world's docs and Vault notes are). Use when a commit fails with "Author identity unknown", when a session warns that a repository is not set up or has no claude.world, to print the world bootstrap again, or once per machine to register the SessionStart and SubagentStart hooks.
+description: Shows or sets the current repository's world (edwire, constelutions, personal, vault), git identity, gh account and ticket context, kept in the repository's own local git config, and prints the world bootstrap (where the world's docs and Vault notes are). Use when a commit fails with "Author identity unknown", when a session warns that a repository is not set up or has no claude.world, to print the world bootstrap again, or once per machine to register the SessionStart, SubagentStart and CwdChanged hooks.
 argument-hint: "[world | brief | setup]"
 allowed-tools: Read Bash(uv run --script *repo_world.py show *) Bash(uv run --script *repo_world.py brief *) Bash(uv run --script *repo_world.py detect *) Bash(uv run --script *repo_world.py stamp * --dry-run)
 ---
@@ -22,7 +22,7 @@ The script is `uv run --script $HOME/.claude/skills/repo-world/scripts/repo_worl
 
 - **`[world]`**: `edwire`, `constelutions`, `personal` or `vault`. Leave it out to show the keys and detect the world.
 - **`brief`**: print the world bootstrap for the current repository: the world, its docs, its Vault notes and the order to read them in.
-- **`setup`**: register the SessionStart and SubagentStart hooks on this machine.
+- **`setup`**: register the SessionStart, SubagentStart and CwdChanged hooks on this machine.
 
 ## Ground rules
 
@@ -42,10 +42,11 @@ Only when the user passed `setup`; then stop. Ask first, because it changes `~/.
 repo_world setup
 ```
 
-It registers two hooks, replacing earlier entries of this script and keeping everything else in the file:
+It registers three hooks, replacing earlier entries of this script and keeping everything else in the file:
 
 - **`repo_world session-context`** (SessionStart). It gives the session the repository's keys and the **World bootstrap**: the absolute paths of the world's public docs, its Vault notes (one line per note) and the repository's `CONTEXT.md` and ADRs, with the order to read them in. When the repository or the machine is not fully set up, it also shows the user a warning at startup and tells Claude to offer the fix in its first reply.
 - **`repo_world subagent-context`** (SubagentStart). It gives every subagent the world and the same paths in about ten lines.
+- **`repo_world cwd-environment`** (CwdChanged). It points `GH_TOKEN` at the new folder's `claude.github-account`, or clears it when the folder has none. SessionStart does the same for the starting folder, and tells Claude to ask the user for `! gh auth login ...` when `gh` holds no login for the account. On Linux and macOS the env file holds a lookup (`gh auth token --user <account>`), never the token; on Windows PowerShell accepts only plain values, so it holds the token.
 
 `/setup` runs this along with the rest of the machine setup.
 

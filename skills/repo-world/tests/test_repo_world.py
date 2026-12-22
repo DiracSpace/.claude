@@ -53,6 +53,7 @@ READY_HOOKS = {
     "hooks": {
         "PreToolUse": [{"hooks": [{"type": "command", "command": "uv run --script install_gate.py"}]}],
         "SubagentStart": [{"hooks": [{"type": "command", "command": "uv run --script repo_world.py x"}]}],
+        "CwdChanged": [{"hooks": [{"type": "command", "command": "uv run --script repo_world.py y"}]}],
     }
 }
 
@@ -484,14 +485,15 @@ def test_register_hook_keeps_other_settings_and_is_idempotent(tmp_path):
     ]
 
 
-def test_setup_registers_the_session_and_subagent_hooks(tmp_path):
+def test_setup_registers_the_session_subagent_and_cwd_hooks(tmp_path):
     settings = tmp_path / "settings.json"
 
     code, output = repo_world.run(["setup", "--settings", str(settings)], {})
 
     written = json.loads(settings.read_text(encoding="utf-8"))["hooks"]
     assert code == 0
-    assert output.count("Registered") == 2
+    assert output.count("Registered") == 3
+    assert written["CwdChanged"][0]["hooks"][0]["command"].endswith("cwd-environment")
     assert written["SessionStart"][0]["hooks"][0]["command"].endswith("session-context")
     assert written["SubagentStart"][0]["hooks"][0]["command"].endswith("subagent-context")
 
@@ -588,3 +590,226 @@ def test_the_hook_prints_context_and_a_system_message_as_json(tmp_path):
     assert output["hookSpecificOutput"]["hookEventName"] == "SessionStart"
     assert "World bootstrap for constelutions" in output["hookSpecificOutput"]["additionalContext"]
     assert output["systemMessage"].startswith("app is not fully set up")
+
+
+ACCOUNT_LOOKUP = 'export GH_TOKEN="$(gh auth token --user work-account)"'
+
+
+def stamped_repository(tmp_path: Path, account: str | None = "work-account") -> Path:
+    repository = make_repository(tmp_path / "workspace" / "edwire" / "app")
+    if account:
+        subprocess.run(
+            ["git", "-C", str(repository), "config", "--local", "claude.github-account", account], check=True
+        )
+    return repository
+
+
+def test_a_bash_session_gets_a_lookup_line_and_the_account_is_quoted():
+    assert repo_world.github_environment_lines("work-account", "ghp_example", windows=False) == [ACCOUNT_LOOKUP]
+    assert repo_world.github_environment_lines("a b; rm", "ghp_example", windows=False) == [
+        "export GH_TOKEN=\"$(gh auth token --user 'a b; rm')\""
+    ]
+
+
+def test_a_windows_session_gets_the_plain_token():
+    assert repo_world.github_environment_lines("work-account", "ghp_example", windows=True) == ["GH_TOKEN=ghp_example"]
+
+
+@pytest.mark.parametrize(("account", "token"), [(None, None), (None, "ghp_example"), ("work-account", None)])
+@pytest.mark.parametrize("windows", [False, True])
+def test_without_an_account_or_a_login_the_token_is_cleared(account, token, windows):
+    assert repo_world.github_environment_lines(account, token, windows=windows) == ["GH_TOKEN="]
+
+
+def test_nothing_is_written_without_an_env_file(tmp_path):
+    folder = tmp_path / "untouched"
+    folder.mkdir()
+
+    repo_world.write_environment({}, ["GH_TOKEN="])
+
+    assert list(folder.iterdir()) == []
+
+
+def test_the_account_comes_from_the_repository_config(tmp_path):
+    assert repo_world.github_account(stamped_repository(tmp_path)) == "work-account"
+    assert repo_world.github_account(make_repository(tmp_path / "other")) is None
+    assert repo_world.github_account(tmp_path / "missing") is None
+
+
+def test_the_hook_exports_the_account_and_reports_nothing_when_signed_in(tmp_path, monkeypatch):
+    env_file = tmp_path / "env"
+    monkeypatch.setattr(repo_world, "read_github_token", lambda account: "ghp_example")
+    monkeypatch.setattr(repo_world, "IS_WINDOWS", False)
+
+    signed_out = repo_world.export_github_account(
+        stamped_repository(tmp_path), {"CLAUDE_ENV_FILE": str(env_file)}, clear_when_unset=False
+    )
+
+    assert signed_out is None
+    assert env_file.read_text(encoding="utf-8") == ACCOUNT_LOOKUP + "\n"
+
+
+def test_a_windows_session_exports_the_plain_token(tmp_path, monkeypatch):
+    env_file = tmp_path / "env"
+    monkeypatch.setattr(repo_world, "read_github_token", lambda account: "ghp_example")
+    monkeypatch.setattr(repo_world, "IS_WINDOWS", True)
+
+    repo_world.export_github_account(
+        stamped_repository(tmp_path), {"CLAUDE_ENV_FILE": str(env_file)}, clear_when_unset=False
+    )
+
+    assert env_file.read_text(encoding="utf-8") == "GH_TOKEN=ghp_example\n"
+
+
+def test_a_missing_login_is_reported_and_a_folder_change_clears_the_token(tmp_path, monkeypatch):
+    env_file = tmp_path / "env"
+    environ = {"CLAUDE_ENV_FILE": str(env_file)}
+    monkeypatch.setattr(repo_world, "read_github_token", lambda account: None)
+
+    signed_out = repo_world.export_github_account(stamped_repository(tmp_path), environ, clear_when_unset=True)
+
+    assert signed_out == "work-account"
+    assert env_file.read_text(encoding="utf-8") == "GH_TOKEN=\n"
+
+
+@pytest.mark.parametrize("account", [None, "work-account"])
+def test_session_start_leaves_a_user_exported_token_alone(tmp_path, monkeypatch, account):
+    env_file = tmp_path / "env"
+    monkeypatch.setattr(repo_world, "read_github_token", lambda name: None)
+
+    repo_world.export_github_account(
+        stamped_repository(tmp_path, account), {"CLAUDE_ENV_FILE": str(env_file)}, clear_when_unset=False
+    )
+
+    assert not env_file.exists()
+
+
+def test_a_hung_gh_writes_nothing_and_is_not_reported_as_signed_out(tmp_path, monkeypatch):
+    env_file = tmp_path / "env"
+
+    def hang(account):
+        raise subprocess.TimeoutExpired(["gh"], repo_world.GITHUB_LOOKUP_TIMEOUT_SECONDS)
+
+    monkeypatch.setattr(repo_world, "read_github_token", hang)
+
+    signed_out = repo_world.export_github_account_safely(
+        stamped_repository(tmp_path), {"CLAUDE_ENV_FILE": str(env_file)}, clear_when_unset=True
+    )
+
+    assert signed_out is None
+    assert not env_file.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the fake gh is a shell script")
+def test_a_failing_env_file_still_gives_the_session_its_bootstrap(tmp_path):
+    repository = stamped_repository(tmp_path)
+    result = subprocess.run(
+        [sys.executable, str(repo_world.SCRIPT), "session-context"],
+        input=payload(repository),
+        capture_output=True,
+        text=True,
+        check=False,
+        env={
+            **os.environ,
+            **ready_machine(tmp_path),
+            **fake_gh(tmp_path),
+            "CLAUDE_ENV_FILE": str(tmp_path / "missing-folder" / "env"),
+        },
+    )
+
+    assert result.returncode == 0
+    assert "World bootstrap for edwire" in json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+
+
+def test_session_context_asks_for_a_login_when_the_account_is_signed_out(tmp_path):
+    repository = stamped_repository(tmp_path)
+
+    context, notice = repo_world.session_context(payload(repository), ready_machine(tmp_path), "work-account")
+
+    assert "! gh auth login --hostname github.com --git-protocol ssh --web" in context
+    assert "Before the first gh call" in context
+    assert notice.startswith("gh is not signed in as work-account.")
+
+
+def test_session_context_stays_quiet_when_the_account_is_signed_in(tmp_path):
+    repository = make_repository(tmp_path / "workspace" / "constelutions" / "app")
+    _, notice = repo_world.session_context(payload(repository), ready_machine(tmp_path))
+
+    assert "gh is not signed in" not in notice
+
+
+def fake_gh(tmp_path: Path) -> dict[str, str]:
+    """A `gh` that knows one invented account, so the hook can run as a subprocess without the real one."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    gh = bin_dir / "gh"
+    gh.write_text('#!/bin/sh\n[ "$4" = "work-account" ] && echo ghp_example || exit 1\n', encoding="utf-8")
+    gh.chmod(0o755)
+    return {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the fake gh is a shell script")
+def test_the_session_hook_never_prints_the_token(tmp_path):
+    env_file = tmp_path / "env"
+    repository = stamped_repository(tmp_path)
+    result = subprocess.run(
+        [sys.executable, str(repo_world.SCRIPT), "session-context"],
+        input=payload(repository),
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, **ready_machine(tmp_path), **fake_gh(tmp_path), "CLAUDE_ENV_FILE": str(env_file)},
+    )
+
+    assert result.returncode == 0
+    assert "ghp_example" not in result.stdout + result.stderr
+    assert "ghp_example" not in env_file.read_text(encoding="utf-8")
+    assert env_file.read_text(encoding="utf-8") == ACCOUNT_LOOKUP + "\n"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the fake gh is a shell script")
+def test_the_cwd_hook_switches_and_clears_the_account(tmp_path):
+    env_file = tmp_path / "env"
+    environ = {**os.environ, **fake_gh(tmp_path), "CLAUDE_ENV_FILE": str(env_file)}
+    folders = [stamped_repository(tmp_path), make_repository(tmp_path / "plain"), tmp_path / "missing"]
+
+    for folder in folders:
+        result = subprocess.run(
+            [sys.executable, str(repo_world.SCRIPT), "cwd-environment"],
+            input=json.dumps({"new_cwd": str(folder)}),
+            capture_output=True,
+            text=True,
+            check=False,
+            env=environ,
+        )
+        assert (result.returncode, result.stdout) == (0, "")
+
+    assert env_file.read_text(encoding="utf-8").splitlines() == [ACCOUNT_LOOKUP, "GH_TOKEN=", "GH_TOKEN="]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the fake gh is a shell script")
+def test_the_cwd_hook_tells_the_user_when_the_new_folders_account_is_signed_out(tmp_path):
+    repository = stamped_repository(tmp_path, "other-account")
+    result = subprocess.run(
+        [sys.executable, str(repo_world.SCRIPT), "cwd-environment"],
+        input=json.dumps({"new_cwd": str(repository)}),
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, **fake_gh(tmp_path), "CLAUDE_ENV_FILE": str(tmp_path / "env")},
+    )
+
+    assert result.returncode == 0
+    assert "not signed in as other-account" in json.loads(result.stdout)["systemMessage"]
+
+
+def test_the_cwd_hook_exits_cleanly_on_bad_input():
+    result = subprocess.run(
+        [sys.executable, str(repo_world.SCRIPT), "cwd-environment"],
+        input="{not json",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert (result.returncode, result.stdout) == (0, "")

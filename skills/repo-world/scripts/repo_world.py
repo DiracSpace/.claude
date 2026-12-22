@@ -10,13 +10,15 @@
     brief [dir]                                          print the world bootstrap for a folder
     session-context                                      SessionStart hook: keys, world bootstrap and setup gaps
     subagent-context                                     SubagentStart hook: the world and where its docs are
-    setup [--settings PATH]                              once per machine: register both hooks
+    cwd-environment                                      CwdChanged hook: point GH_TOKEN at the new folder's account
+    setup [--settings PATH]                              once per machine: register the three hooks
 
 The keys live in `.git/config` (`git config --local`), so they are never committed:
 
     user.name, user.email   the world's commit identity (required)
     claude.world            edwire, constelutions, personal or vault
-    claude.github-account   the account `gh` runs as in this repository (optional)
+    claude.github-account   the account `gh` runs as in this repository (optional); the SessionStart
+                            and CwdChanged hooks export it as GH_TOKEN, so scripts inherit it
     claude.ticket-context   <namespace>[/<product>] for the ticket-* skills (optional)
 
 The values come from the worlds file, `KEY=value` lines such as `EDWIRE_GIT_EMAIL=...`. It lives in
@@ -33,6 +35,7 @@ import argparse
 import io
 import json
 import os
+import shlex
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -46,7 +49,17 @@ DEFAULT_SETTINGS = Path.home() / ".claude" / "settings.json"
 SCRIPT = Path(__file__).resolve()
 SESSION_EVENT = "SessionStart"
 SUBAGENT_EVENT = "SubagentStart"
-HOOK_COMMANDS = {SESSION_EVENT: "session-context", SUBAGENT_EVENT: "subagent-context"}
+CWD_EVENT = "CwdChanged"
+HOOK_COMMANDS = {
+    SESSION_EVENT: "session-context",
+    SUBAGENT_EVENT: "subagent-context",
+    CWD_EVENT: "cwd-environment",
+}
+ENV_FILE_VARIABLE = "CLAUDE_ENV_FILE"
+GITHUB_TOKEN_VARIABLE = "GH_TOKEN"
+GITHUB_LOGIN_COMMAND = "gh auth login --hostname github.com --git-protocol ssh --web"
+GITHUB_LOOKUP_TIMEOUT_SECONDS = 10
+IS_WINDOWS = os.name == "nt"
 HOOK_TIMEOUT_SECONDS = 30
 # Claude Code caps a hook's context at 10,000 characters; past that it shows only a preview.
 CONTEXT_LIMIT = 9_000
@@ -403,6 +416,77 @@ def registered_commands(settings_path: Path) -> dict[str, list[str]]:
     }
 
 
+def github_account(directory: Path) -> str | None:
+    """The account `claude.github-account` names for a folder, or None outside a repository or without one."""
+    if not is_repository(directory):
+        return None
+    entry: tuple[str, str] | None = effective_config(directory).get("claude.github-account")
+    return entry[0] if entry and entry[0] else None
+
+
+def read_github_token(account: str) -> str | None:
+    """The token `gh` holds for the account, or None when it is not signed in. Never print the result.
+
+    A hung `gh` raises subprocess.TimeoutExpired: that says nothing about the login, so it is not "signed out".
+    """
+    try:
+        result = subprocess.run(
+            ["gh", "auth", "token", "--user", account],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=GITHUB_LOOKUP_TIMEOUT_SECONDS,
+        )
+    except OSError:
+        return None
+    token: str = result.stdout.strip()
+    return token if result.returncode == 0 and token else None
+
+
+def github_environment_lines(account: str | None, token: str | None, *, windows: bool) -> list[str]:
+    """Lines for CLAUDE_ENV_FILE. An empty GH_TOKEN is a plain assignment both shells accept, and `gh` ignores it."""
+    if account is None or token is None:
+        return [f"{GITHUB_TOKEN_VARIABLE}="]
+    if windows:
+        # PowerShell never runs the file; it accepts plain assignments only, so a lookup would void every line.
+        return [f"{GITHUB_TOKEN_VARIABLE}={token}"]
+    return [f'export {GITHUB_TOKEN_VARIABLE}="$(gh auth token --user {shlex.quote(account)})"']
+
+
+def write_environment(environ: Mapping[str, str], lines: Sequence[str]) -> None:
+    target: str = environ.get(ENV_FILE_VARIABLE, "").strip()
+    if not target:
+        return
+    with Path(target).open("a", encoding="utf-8") as env_file:
+        env_file.writelines(f"{line}\n" for line in lines)
+
+
+def export_github_account(directory: Path, environ: Mapping[str, str], *, clear_when_unset: bool) -> str | None:
+    """Point GH_TOKEN at the folder's account. Return the account when it is configured but not signed in.
+
+    Clearing is for a folder change, which must undo the account an earlier folder exported. At session start
+    nothing of ours is set, so clearing would only wipe a GH_TOKEN the user exported themselves.
+    """
+    account: str | None = github_account(directory)
+    token: str | None = read_github_token(account) if account else None
+    if token is not None or clear_when_unset:
+        write_environment(environ, github_environment_lines(account, token, windows=IS_WINDOWS))
+    return account if account and token is None else None
+
+
+def export_github_account_safely(directory: Path, environ: Mapping[str, str], *, clear_when_unset: bool) -> str | None:
+    """export_github_account, where any failure leaves the environment as it was.
+
+    A hook that fails shows an error at every session start and every cd, and a failed export must never cost
+    the session its world bootstrap.
+    """
+    try:
+        return export_github_account(directory, environ, clear_when_unset=clear_when_unset)
+    except Exception:
+        return None
+
+
 def machine_gaps(environ: Mapping[str, str]) -> list[str]:
     gaps: list[str] = []
     if not environ.get(ROOT_VARIABLE, "").strip():
@@ -412,8 +496,9 @@ def machine_gaps(environ: Mapping[str, str]) -> list[str]:
     commands: dict[str, list[str]] = registered_commands(claude_home(environ) / "settings.json")
     if not any("install_gate.py" in command for command in commands.get("PreToolUse", [])):
         gaps.append("the package install gate hook is not registered")
-    if not any(SCRIPT.name in command for command in commands.get(SUBAGENT_EVENT, [])):
-        gaps.append("the SubagentStart hook is not registered")
+    for event in (SUBAGENT_EVENT, CWD_EVENT):
+        if not any(SCRIPT.name in command for command in commands.get(event, [])):
+            gaps.append(f"the {event} hook is not registered")
     return gaps
 
 
@@ -465,9 +550,25 @@ def read_payload(payload: str) -> tuple[Path, str]:
     return (Path(cwd) if cwd else Path.cwd()), source
 
 
-def gap_notice(repository: str, repo_gaps: list[str], machine: list[str], world: str | None) -> str:
+def login_instruction(account: str) -> str:
+    return (
+        f"gh has no login for {account}, the repository's claude.github-account, so gh would run as another account."
+        f" Before the first gh call, ask the user to run `! {GITHUB_LOGIN_COMMAND}`, then check"
+        f" `gh auth token --user {account}` exits 0 without printing its output."
+    )
+
+
+def gap_notice(
+    repository: str,
+    repo_gaps: list[str],
+    machine: list[str],
+    world: str | None,
+    signed_out: str | None = None,
+) -> str:
     """The one-line warning Claude Code shows to the user at startup."""
     parts: list[str] = []
+    if signed_out:
+        parts.append(f"gh is not signed in as {signed_out}. Claude will ask you to run `! {GITHUB_LOGIN_COMMAND}`.")
     if repo_gaps:
         offer: str = f"/repo-world {world}" if world else "/repo-world"
         parts.append(f"{repository} is not fully set up ({'; '.join(repo_gaps)}). Claude will offer {offer}.")
@@ -476,8 +577,11 @@ def gap_notice(repository: str, repo_gaps: list[str], machine: list[str], world:
     return " ".join(parts)
 
 
-def session_context(payload: str, environ: Mapping[str, str]) -> tuple[str, str]:
-    """The context the SessionStart hook adds, and the warning it shows to the user (either may be empty)."""
+def session_context(payload: str, environ: Mapping[str, str], signed_out: str | None = None) -> tuple[str, str]:
+    """The context the SessionStart hook adds, and the warning it shows to the user (either may be empty).
+
+    `signed_out` is the configured GitHub account that `gh` holds no login for, when there is one.
+    """
     directory, source = read_payload(payload)
     announce: bool = source in ("startup", "clear")
     machine: list[str] = machine_gaps(environ)
@@ -494,10 +598,12 @@ def session_context(payload: str, environ: Mapping[str, str]) -> tuple[str, str]
     if not lines:
         # Global CLAUDE.md treats a missing bootstrap as "setup has not run", so say why there is none.
         lines = [f"{BOOTSTRAP_MARKER}: {directory} is not a git repository, so no world applies."]
-    if not repo_gaps and not machine:
+    if not repo_gaps and not machine and not signed_out:
         return cap("\n".join(lines)), ""
     lines += ["", "Setup gaps (the user sees them too):"]
     lines += [f"- repository: {gap}" for gap in repo_gaps] + [f"- machine: {gap}" for gap in machine]
+    if signed_out:
+        lines.append(f"- github: {login_instruction(signed_out)}")
     if announce:
         choices: list[str] = []
         if repo_gaps:
@@ -514,7 +620,7 @@ def session_context(payload: str, environ: Mapping[str, str]) -> tuple[str, str]
         )
     else:
         lines.append("They were raised at session start; don't raise them again.")
-    notice: str = gap_notice(directory.name, repo_gaps, machine, world) if announce else ""
+    notice: str = gap_notice(directory.name, repo_gaps, machine, world, signed_out) if announce else ""
     return cap("\n".join(lines).strip()), notice
 
 
@@ -605,7 +711,10 @@ def run_stamp(options: argparse.Namespace, environ: Mapping[str, str]) -> tuple[
 def run_session_context(options: argparse.Namespace, environ: Mapping[str, str]) -> tuple[int, str]:
     # A hook that fails would show an error at every session start; no context is the safe answer.
     try:
-        context, notice = session_context(sys.stdin.read(), environ)
+        payload: str = sys.stdin.read()
+        directory, _ = read_payload(payload)
+        signed_out: str | None = export_github_account_safely(directory, environ, clear_when_unset=False)
+        context, notice = session_context(payload, environ, signed_out)
     except Exception:
         return 0, ""
     output: dict = {}
@@ -624,6 +733,21 @@ def run_subagent_context(options: argparse.Namespace, environ: Mapping[str, str]
     if not context:
         return 0, ""
     return 0, json.dumps({"hookSpecificOutput": {"hookEventName": SUBAGENT_EVENT, "additionalContext": context}})
+
+
+def run_cwd_environment(options: argparse.Namespace, environ: Mapping[str, str]) -> tuple[int, str]:
+    try:
+        data = json.loads(sys.stdin.read() or "{}")
+    except ValueError:
+        return 0, ""
+    new_cwd: str = str(data.get("new_cwd", "")) if isinstance(data, dict) else ""
+    if not new_cwd:
+        return 0, ""
+    signed_out: str | None = export_github_account_safely(Path(new_cwd), environ, clear_when_unset=True)
+    if not signed_out:
+        return 0, ""
+    message: str = f"gh is not signed in as {signed_out}, so gh runs as the default account here."
+    return 0, json.dumps({"systemMessage": message})
 
 
 def run_setup(options: argparse.Namespace, environ: Mapping[str, str]) -> tuple[int, str]:
@@ -649,6 +773,7 @@ def build_parser() -> argparse.ArgumentParser:
     stamp_parser.set_defaults(handler=run_stamp)
     commands.add_parser("session-context").set_defaults(handler=run_session_context)
     commands.add_parser("subagent-context").set_defaults(handler=run_subagent_context)
+    commands.add_parser("cwd-environment").set_defaults(handler=run_cwd_environment)
     setup_parser = commands.add_parser("setup")
     setup_parser.add_argument("--settings", type=Path, default=DEFAULT_SETTINGS)
     setup_parser.set_defaults(handler=run_setup)
