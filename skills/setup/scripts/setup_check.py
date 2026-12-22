@@ -359,7 +359,7 @@ def check_clones(root: Path | None) -> Check:
     if root is None:
         return Check("clones", "needed", "unknown until the workspace root is set")
     unset: list[str] = [
-        str(path.relative_to(root))
+        path.relative_to(root).as_posix()
         for path in world_repositories(root)
         if git(path, "config", "--local", "--get", "claude.world").returncode != 0
     ]
@@ -400,6 +400,42 @@ def check_remote_env(system: str | None = None, which=shutil.which, runner=subpr
     return Check("remote-env", "ready", "Tailscale is running and an OS secret store is available")
 
 
+def own_plugins(home: Path) -> tuple[str, list[str]]:
+    """The marketplace name and plugin names this repository publishes, from its manifest."""
+    try:
+        manifest = json.loads((home / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
+        return str(manifest["name"]), [str(plugin["name"]) for plugin in manifest["plugins"]]
+    except OSError, ValueError, KeyError, TypeError:
+        return "", []
+
+
+def check_plugins(settings: Mapping, home: Path) -> Check:
+    """Skills inside a plugin are invisible to the model until the plugin is enabled. Only warns."""
+    marketplace, names = own_plugins(home)
+    if not names:
+        return Check("plugins", "warn", "cannot read .claude-plugin/marketplace.json, so plugins are unchecked")
+    enabled = settings.get("enabledPlugins")
+    enabled = enabled if isinstance(enabled, dict) else {}
+    missing = [name for name in names if not enabled.get(f"{name}@{marketplace}")]
+    if not missing:
+        return Check("plugins", "ready", f"every {marketplace} plugin is enabled")
+    known_file = home / "plugins" / "known_marketplaces.json"
+    try:
+        known = marketplace in json.loads(known_file.read_text(encoding="utf-8"))
+    except OSError, ValueError, TypeError:
+        known = False
+    steps = [] if known else [f'claude plugin marketplace add "{home}"']
+    for name in missing:
+        verb = "enable" if f"{name}@{marketplace}" in enabled else "install"
+        steps.append(f"claude plugin {verb} {name}@{marketplace}")
+    return Check(
+        "plugins",
+        "warn",
+        f"{', '.join(missing)} not enabled: the model cannot see their skills",
+        "; ".join(steps),
+    )
+
+
 def run_checks(environ: Mapping[str, str], which=shutil.which) -> list[Check]:
     home: Path = claude_home(environ)
     settings: dict = read_settings(settings_path(environ))
@@ -414,6 +450,7 @@ def run_checks(environ: Mapping[str, str], which=shutil.which) -> list[Check]:
         check_install_gate(settings),
         check_public_guard(settings),
         check_conventions(settings, home),
+        check_plugins(settings, home),
         check_claude_sync(home),
         check_clones(root),
         check_remote_env(which=which),
