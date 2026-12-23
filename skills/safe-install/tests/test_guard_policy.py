@@ -4,7 +4,19 @@ from datetime import UTC, date, datetime, timedelta
 
 import package_guard
 import pytest
-from guard_helpers import Router, http_error, no_sleep, place_lockfile
+from guard_helpers import (
+    CONTOSO,
+    FEEDS,
+    PRIVATE_FEED,
+    PUBLIC_CONTOSO,
+    Router,
+    feed_routes,
+    gzipped,
+    http_error,
+    no_sleep,
+    place_lockfile,
+    registration,
+)
 from lockfiles import NPM, PUB, Package
 from store import ConfigError, Store, TrustEntry, lockfile_stamp_key, package_stamp_key, parse_config
 
@@ -47,9 +59,17 @@ def write_config(store: Store, **values) -> None:
     store.config_path.write_text(json.dumps(values), encoding="utf-8")
 
 
-def check(store: Store, packages: list[Package], opener: Router, allowed: set[str] | None = None):
+def check(store: Store, packages: list[Package], opener: Router, allowed: set[str] | None = None, **extra):
     return package_guard.run_check(
-        packages, "test-key", "test", store=store, allowed=allowed or set(), opener=opener, sleep=no_sleep, now=NOW
+        packages,
+        "test-key",
+        "test",
+        store=store,
+        allowed=allowed or set(),
+        opener=opener,
+        sleep=no_sleep,
+        now=NOW,
+        **extra,
     )
 
 
@@ -311,3 +331,97 @@ def test_trust_refuses_a_pattern_that_matches_everything(tmp_path, capsys, patte
     assert "must start with a package name or a scope" in capsys.readouterr().err
     with pytest.raises(ConfigError):
         parse_config({"trusted": [{"ecosystem": "npm", "name": pattern, "reason": "x"}]})
+
+
+def test_a_package_found_only_on_a_private_feed_passes_on_its_age_and_stays_off_the_public_scan(store):
+    opener = Router({PUBLIC_CONTOSO: http_error(404), **feed_routes(OLD)})
+
+    verdict, code = check(store, [CONTOSO], opener, feeds=FEEDS)
+
+    assert code == package_guard.EXIT_PASSED
+    assert not any("cve.now" in url or "osv.dev" in url for url in opener.urls())
+    assert verdict.to_json()["served_by"] == {CONTOSO.key: "feed.example.com"}
+    assert any("feed.example.com" in warning and "no malware or CVE check" in warning for warning in verdict.warnings)
+
+
+def test_a_package_found_only_on_a_private_feed_is_blocked_while_it_is_inside_the_cooldown(store):
+    opener = Router({PUBLIC_CONTOSO: http_error(404), **feed_routes("2026-12-10T00:00:00Z")})
+
+    verdict, code = check(store, [CONTOSO], opener, feeds=FEEDS)
+
+    assert code == package_guard.EXIT_BLOCKED
+    assert [entry["package"] for entry in verdict.too_new] == [CONTOSO.key]
+
+
+def test_a_name_the_public_registry_also_knows_is_still_scanned_for_malware(store):
+    opener = Router(
+        {
+            PUBLIC_CONTOSO: gzipped(registration(OLD)),
+            "cve.now": {"affected": [affected(CONTOSO, "MAL-2026-1", "critical", malicious=True)], "checked": 1},
+            **feed_routes(OLD),
+        }
+    )
+
+    verdict, code = check(store, [CONTOSO], opener, feeds=FEEDS)
+
+    assert code == package_guard.EXIT_BLOCKED
+    assert [finding["id"] for finding in verdict.malware] == ["MAL-2026-1"]
+    assert any(body["packages"][0]["name"] == CONTOSO.name for body in opener.bodies("cve.now"))
+
+
+def test_a_name_no_feed_knows_is_blocked_with_one_reason(store):
+    routes = {PUBLIC_CONTOSO: http_error(404), **feed_routes(OLD)}
+    routes["feed.example.com/nuget/reg/contoso.example.models/index.json"] = http_error(404)
+    opener = Router(routes)
+
+    verdict, code = check(store, [CONTOSO], opener, feeds=FEEDS)
+
+    assert code == package_guard.EXIT_BLOCKED
+    assert [entry["reason"] for entry in verdict.unknown_age] == [
+        "no such package on any feed (asked: api.nuget.org, feed.example.com)"
+    ]
+
+
+@pytest.fixture
+def private_feed_only_project(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "nuget.config").write_text(
+        f'<configuration><packageSources><clear /><add key="team" value="{PRIVATE_FEED}" /></packageSources>'
+        "</configuration>",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(package_guard, "default_user_nuget_config", lambda: tmp_path / "no-user-config")
+    monkeypatch.chdir(project)
+    return project
+
+
+def test_check_package_reads_the_feeds_of_the_nuget_config_in_the_working_folder(
+    tmp_path, capsys, private_feed_only_project
+):
+    opener = Router({PUBLIC_CONTOSO: http_error(404), **feed_routes(OLD)})
+
+    code = package_guard.main(
+        ["--home", str(tmp_path / "home"), "check-package", "NuGet", CONTOSO.name, CONTOSO.version],
+        opener=opener,
+        sleep=no_sleep,
+        now=NOW,
+    )
+
+    body = json.loads(capsys.readouterr().out)
+    assert code == package_guard.EXIT_PASSED
+    assert body["served_by"] == {CONTOSO.key: "feed.example.com"}
+
+
+def test_check_package_refuses_an_unreadable_nuget_config_with_its_name(tmp_path, capsys, private_feed_only_project):
+    (private_feed_only_project / "nuget.config").write_text("<configuration><oops", encoding="utf-8")
+
+    code = package_guard.main(
+        ["--home", str(tmp_path / "home"), "check-package", "NuGet", CONTOSO.name, CONTOSO.version],
+        opener=Router({}),
+        sleep=no_sleep,
+        now=NOW,
+    )
+
+    assert code == package_guard.EXIT_BAD_INPUT
+    assert "nuget.config" in capsys.readouterr().err

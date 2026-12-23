@@ -29,7 +29,8 @@ Resolve without installing, check, then install from the frozen lockfile:
 - **Malware is never bypassed.** Not by `--allow`, not by trust, not by installing another way.
 - A too-new version, a CVE, an unknown publish date or a non-registry source (git, tarball, path) may be waived only when **the user's own message asks for that package**. A CVE is waived only once, with `--allow`; `trust` never waives one.
   - for one run: `guard check <lockfile> --allow <ecosystem>:<name>@<version>`;
-  - for good: `guard trust <ecosystem> <name> --reason "<why>"`. `--private` is for a private feed: the name is never sent anywhere and never checked.
+  - for good: `guard trust <ecosystem> <name> --reason "<why>"`. `--private` is for a private feed that cannot be queried: the name is never sent anywhere and never checked.
+- **A NuGet package on a private feed needs no trust.** The gate asks the feeds of the project's `nuget.config` for its age, and keeps a name the public registry does not know off the public advisory databases (the registry itself is asked for the name once to find out; only `--private` sends it nowhere), so it gets the cooldown but no malware or CVE check (the verdict says so). Run `guard setup` to merge the machine's NuGet sources first.
 - **The hook's report names the way out.** It lists each blocked version with its fix, and its "Ignore" line is the command for the user to type: `/safe-install-ignore <versions>`. The user typing it is the message that asks for the waiver, so run it for nothing else and never type it for them. `/safe-install-unblock` shows the report again.
 - Never add trust on your own judgement, and never edit `~/.package-guard/` by hand.
 

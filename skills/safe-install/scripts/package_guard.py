@@ -36,6 +36,7 @@ Output: the verdict as JSON on stdout and, with --output, in a file. Exit codes:
 
 import argparse
 import json
+import os
 import sys
 import time
 import urllib.request
@@ -44,9 +45,27 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
-from lockfiles import NPM, LockfileError, Package, canonical_ecosystem, read_lockfile
-from machine_setup import DEFAULT_SETTINGS, Runner, apply_pnpm_cooldown, hook_command, register_hook, run_command
-from sources import SEVERITIES, Opener, Sleep, SourceError, published_dates, scan
+from lockfiles import (
+    NPM,
+    NUGET,
+    PUBLIC_NUGET_FEED,
+    LockfileError,
+    Package,
+    canonical_ecosystem,
+    default_user_nuget_config,
+    nuget_feeds,
+    read_lockfile,
+)
+from machine_setup import (
+    DEFAULT_SETTINGS,
+    Runner,
+    apply_nuget_sources,
+    apply_pnpm_cooldown,
+    hook_command,
+    register_hook,
+    run_command,
+)
+from sources import SEVERITIES, Opener, Sleep, SourceError, public_nuget_names, published_dates, scan
 from store import (
     DEFAULT_HOME,
     Config,
@@ -77,6 +96,7 @@ class Verdict:
     unverifiable: list[str] = field(default_factory=list)
     waived: list[dict] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    served_by: dict[str, str] = field(default_factory=dict)
     error: str | None = None
 
     @property
@@ -97,6 +117,7 @@ class Verdict:
             "unverifiable": self.unverifiable,
             "waived": self.waived,
             "warnings": self.warnings,
+            "served_by": self.served_by,
         }
         if self.error:
             body["error"] = self.error
@@ -130,6 +151,7 @@ def evaluate(
     now: datetime,
     store: Store,
     malware_only: bool = False,
+    feeds: Sequence[str] = (PUBLIC_NUGET_FEED,),
 ) -> Verdict:
     """Judge the packages. `malware_only` keeps the malware scan and drops every other check."""
     verdict = Verdict(checked=len(packages))
@@ -154,10 +176,17 @@ def evaluate(
     if not malware_only:
         verdict.unverifiable = [p.key for p in public if not p.registry and not waive(p, "registry source")]
     registry = [p for p in public if p.registry]
+    private_feed: set[str] = set()
+    index_cache: dict = {}
+    nuget = [p for p in registry if p.ecosystem == NUGET]
+    if nuget and set(feeds) != {PUBLIC_NUGET_FEED}:
+        known = public_nuget_names(nuget, opener=opener, sleep=sleep, index_cache=index_cache)
+        private_feed = {p.key for p in nuget if p.key not in known}
+    scannable = [p for p in registry if p.key not in private_feed]
 
     vuln_cache = store.read_cache(store.vulns_path)
     try:
-        result = scan(registry, opener=opener, sleep=sleep, vuln_cache=vuln_cache) if registry else None
+        result = scan(scannable, opener=opener, sleep=sleep, vuln_cache=vuln_cache) if scannable else None
     except SourceError as error:
         verdict.error = str(error)
         return verdict
@@ -184,9 +213,22 @@ def evaluate(
         needs_date = [p for p in needs_date if result.recent.get(p.key, True)]
     published_cache = store.read_cache(store.published_path)
     try:
-        dates, errors = published_dates(needs_date, opener=opener, sleep=sleep, cache=published_cache)
+        dates, errors = published_dates(
+            needs_date,
+            opener=opener,
+            sleep=sleep,
+            cache=published_cache,
+            feeds=feeds,
+            served_by=verdict.served_by,
+            index_cache=index_cache,
+        )
     finally:
         write_json(store.published_path, published_cache)
+    for key in sorted(private_feed):
+        host = verdict.served_by.get(key, "a private feed")
+        verdict.warnings.append(
+            f"{key}: not on the public registry, so served only by {host}: no malware or CVE check was possible"
+        )
     for package in needs_date:
         moment = dates.get(package.key)
         if moment is None:
@@ -210,12 +252,28 @@ def run_check(
     sleep: Sleep = time.sleep,
     now: datetime | None = None,
     malware_only: bool = False,
+    feeds: Sequence[str] | None = None,
 ) -> tuple[Verdict, int]:
-    """Evaluate the packages, write the stamp when they pass, and return the verdict and exit code."""
+    """Evaluate the packages, write the stamp when they pass, and return the verdict and exit code.
+
+    `feeds` are the NuGet feeds to ask; by default those of the nuget.config files that apply to the working folder,
+    and a nuget.config that cannot be read raises `LockfileError`. A malware-only check asks no feed.
+    """
     now = now or datetime.now(UTC)
+    if feeds is None:
+        needs_feeds = not malware_only and has_nuget(packages)
+        feeds = nuget_feeds(Path.cwd() / "packages.lock.json") if needs_feeds else (PUBLIC_NUGET_FEED,)
     config = store.load_config()
     verdict = evaluate(
-        packages, config, set(allowed), opener=opener, sleep=sleep, now=now, store=store, malware_only=malware_only
+        packages,
+        config,
+        set(allowed),
+        opener=opener,
+        sleep=sleep,
+        now=now,
+        store=store,
+        malware_only=malware_only,
+        feeds=feeds,
     )
     if verdict.error:
         return verdict, EXIT_UNREACHABLE
@@ -254,6 +312,8 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
 
     setup = commands.add_parser("setup", help="register the install gate hook and set pnpm's cooldown")
     setup.add_argument("--settings", type=Path, default=DEFAULT_SETTINGS, help="default ~/.claude/settings.json")
+    setup.add_argument("--nuget-sources", type=Path, help="NuGet sources template; default <home>/nuget-sources.json")
+    setup.add_argument("--nuget-config", type=Path, help="user nuget.config to merge into; default the machine's")
     return parser.parse_args(argv)
 
 
@@ -262,6 +322,15 @@ def emit(body: dict, output: Path | None) -> None:
     print(text)
     if output:
         output.write_text(text + "\n", encoding="utf-8")
+
+
+def has_nuget(packages: list[Package]) -> bool:
+    return any(package.ecosystem == NUGET for package in packages)
+
+
+def lockfile_feeds(lockfile: Path, packages: list[Package]) -> list[str] | None:
+    """The NuGet feeds of the project a lockfile belongs to, or None when it pins no NuGet package."""
+    return nuget_feeds(lockfile) if has_nuget(packages) else None
 
 
 def main(
@@ -279,8 +348,16 @@ def main(
             changed = register_hook(args.settings, command)
             pnpm = apply_pnpm_cooldown(store.load_config(), (now or datetime.now(UTC)).date(), run)
             hook = {"settings": str(args.settings), "command": command, "changed": changed}
-            print(json.dumps({"hook": hook, "pnpm": pnpm}, indent=2))
-            return EXIT_PASSED
+            try:
+                nuget = apply_nuget_sources(
+                    args.nuget_sources or args.home / "nuget-sources.json",
+                    args.nuget_config or default_user_nuget_config(),
+                    os.environ,
+                )
+            except ConfigError as error:
+                nuget = {"applied": False, "error": str(error)}
+            print(json.dumps({"hook": hook, "pnpm": pnpm, "nuget": nuget}, indent=2))
+            return EXIT_BAD_INPUT if "error" in nuget else EXIT_PASSED
         if args.command == "trust":
             check_trust_pattern(args.name)
             entry = TrustEntry(
@@ -299,8 +376,9 @@ def main(
         else:
             package = Package(canonical_ecosystem(args.ecosystem), args.name, args.version)
             packages, stamp_key, label = [package], package_stamp_key(package), package.key
+        feeds = lockfile_feeds(args.lockfile, packages) if args.command == "check" else None
         verdict, code = run_check(
-            packages, stamp_key, label, store=store, allowed=allowed, opener=opener, sleep=sleep, now=now
+            packages, stamp_key, label, store=store, allowed=allowed, opener=opener, sleep=sleep, now=now, feeds=feeds
         )
     except (LockfileError, ConfigError) as error:
         print(f"error: {error}", file=sys.stderr)

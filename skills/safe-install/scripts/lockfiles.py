@@ -10,10 +10,14 @@ so the policy blocks it unless it is trusted.
 """
 
 import json
+import os
 import re
+import sys
 import tomllib
+import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
+from xml.etree import ElementTree
 
 NPM = "npm"
 PYPI = "PyPI"
@@ -36,6 +40,9 @@ SCRIPT_LOCK_SUFFIX = ".py.lock"
 LOCKFILE_FOLDERS = {"project.assets.json": ("obj",), "dotnet-tools.json": (".config", "")}
 
 PUBLIC_NPM_TARBALL = "https://registry.npmjs.org/"
+PUBLIC_NUGET_FEED = "https://api.nuget.org/v3/index.json"
+MAX_NUGET_CONFIG_BYTES = 1_000_000
+LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
 PEER_SUFFIX = re.compile(r"\(.*\)$")
 
 
@@ -226,3 +233,91 @@ def parse_nuget_assets(text: str) -> list[Package]:
         name, _, version = key.partition("/")
         packages.append(Package(NUGET, name, version))
     return packages
+
+
+def default_user_nuget_config() -> Path:
+    if sys.platform == "win32":
+        return Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming")) / "NuGet" / "NuGet.Config"
+    return Path.home() / ".nuget" / "NuGet" / "NuGet.Config"
+
+
+def feed_url(value: str) -> str | None:
+    """Return a feed URL with no credential in it, or None for a local folder or anything unusable.
+
+    Only https is accepted, and plain http for the loopback. The user, password and query are dropped: a token can ride
+    in any of them.
+    """
+    try:
+        parts = urllib.parse.urlsplit(value.strip())
+        port = parts.port
+    except ValueError:
+        return None
+    if not parts.hostname or parts.scheme not in ("http", "https"):
+        return None
+    if parts.scheme == "http" and parts.hostname not in LOOPBACK_HOSTS:
+        return None
+    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+    netloc = f"{host}:{port}" if port else host
+    return urllib.parse.urlunsplit((parts.scheme, netloc, parts.path, "", ""))
+
+
+def nuget_config_files(start: Path, user_config: Path) -> list[Path]:
+    """The nuget.config files that apply to a folder, outermost first: the user's, then each folder down to it."""
+    found = [user_config] if user_config.is_file() else []
+    for folder in reversed((start, *start.parents)):
+        try:
+            names = {entry.name.lower(): entry for entry in folder.iterdir() if entry.is_file()}
+        except OSError:
+            continue
+        if "nuget.config" in names:
+            found.append(names["nuget.config"])
+    return found
+
+
+def read_nuget_sources(config: Path, sources: dict[str, str], disabled: dict[str, bool]) -> None:
+    """Apply one nuget.config on top of the sources inherited so far (clear, add and remove, then disabled)."""
+    try:
+        if config.stat().st_size > MAX_NUGET_CONFIG_BYTES:
+            raise LockfileError(f"{config} is too large to read as a nuget.config")
+        root = ElementTree.parse(config).getroot()
+    except ElementTree.ParseError as error:
+        raise LockfileError(f"{config} is not a readable nuget.config: {error}") from None
+    except OSError as error:
+        raise LockfileError(f"cannot read {config}: {error.strerror or error}") from None
+    for section in root:
+        if section.tag.lower() == "packagesources":
+            for entry in section:
+                tag, key = entry.tag.lower(), entry.get("key", "")
+                if tag == "clear":
+                    sources.clear()
+                elif tag == "add" and key:
+                    sources[key] = entry.get("value", "")
+                elif tag == "remove":
+                    sources.pop(key, None)
+        elif section.tag.lower() == "disabledpackagesources":
+            for entry in section:
+                if entry.tag.lower() == "add" and entry.get("key"):
+                    disabled[entry.get("key", "")] = entry.get("value", "").lower() == "true"
+
+
+def nuget_feeds(lockfile: Path, user_config: Path | None = None) -> list[str]:
+    """Return the v3 feed index URLs a NuGet lockfile's project restores from, with no credential in them.
+
+    A project.assets.json lists the feeds its restore used. Any other lockfile falls back to the nuget.config files
+    that apply to its folder, as NuGet merges them; with none, to the public feed only.
+    """
+    if lockfile.name == "project.assets.json":
+        document = load_json(lockfile.read_text(encoding="utf-8-sig"), "project.assets.json")
+        sources = document.get("project", {}).get("restore", {}).get("sources", {})
+        return [url for value in sources if (url := feed_url(value))] or [PUBLIC_NUGET_FEED]
+    sources: dict[str, str] = {}
+    disabled: dict[str, bool] = {}
+    start = lockfile.resolve().parent
+    for config in nuget_config_files(start, user_config or default_user_nuget_config()):
+        read_nuget_sources(config, sources, disabled)
+    feeds = []
+    for key, value in sources.items():
+        url = feed_url(value)
+        if url and not disabled.get(key) and url not in feeds:
+            feeds.append(url)
+    return feeds or [PUBLIC_NUGET_FEED]

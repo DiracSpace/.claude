@@ -2,7 +2,19 @@ import json
 
 import pytest
 from guard_helpers import place_lockfile
-from lockfiles import NPM, NUGET, PUB, PYPI, LockfileError, Package, canonical_ecosystem, find_lockfile, read_lockfile
+from lockfiles import (
+    NPM,
+    NUGET,
+    PUB,
+    PUBLIC_NUGET_FEED,
+    PYPI,
+    LockfileError,
+    Package,
+    canonical_ecosystem,
+    find_lockfile,
+    nuget_feeds,
+    read_lockfile,
+)
 
 
 def keys(packages: list[Package]) -> dict[str, bool]:
@@ -106,3 +118,152 @@ def test_dotnet_tool_manifest_is_found_in_config_and_read(tmp_path):
 
     assert found == manifest
     assert read_lockfile(manifest) == [Package(NUGET, "dotnet-ef", "8.0.4")]
+
+
+def test_nuget_assets_file_lists_the_feeds_its_restore_used(tmp_path):
+    lockfile = place_lockfile(tmp_path, "project.assets.json", "obj/project.assets.json")
+
+    assert nuget_feeds(lockfile) == [PUBLIC_NUGET_FEED, "https://feed.example.com/nuget/v3/index.json"]
+
+
+def write_nuget_config(path, *lines: str):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("<configuration><packageSources>" + "".join(lines) + "</packageSources></configuration>", "utf-8")
+
+
+def add(key: str, url: str) -> str:
+    return f'<add key="{key}" value="{url}" />'
+
+
+def test_lockfile_with_no_feeds_reads_the_nuget_config_folders_above_it_then_the_user_one(tmp_path):
+    user = tmp_path / "user" / "NuGet.Config"
+    write_nuget_config(user, add("shared", "https://shared.example.com/v3/index.json"))
+    write_nuget_config(tmp_path / "repo" / "nuget.config", add("team", "https://team.example.com/v3/index.json"))
+    lockfile = place_lockfile(tmp_path / "repo" / "src" / "app", "packages.lock.json", "packages.lock.json")
+
+    assert nuget_feeds(lockfile, user_config=user) == [
+        "https://shared.example.com/v3/index.json",
+        "https://team.example.com/v3/index.json",
+    ]
+
+
+def test_clear_in_a_closer_config_drops_the_feeds_it_inherited(tmp_path):
+    user = tmp_path / "user" / "NuGet.Config"
+    write_nuget_config(user, add("shared", "https://shared.example.com/v3/index.json"))
+    write_nuget_config(
+        tmp_path / "repo" / "NuGet.Config", "<clear />", add("team", "https://team.example.com/v3/index.json")
+    )
+    lockfile = place_lockfile(tmp_path / "repo", "packages.lock.json", "packages.lock.json")
+
+    assert nuget_feeds(lockfile, user_config=user) == ["https://team.example.com/v3/index.json"]
+
+
+def test_disabled_sources_and_local_folders_are_not_feeds(tmp_path):
+    config = tmp_path / "repo" / "nuget.config"
+    write_nuget_config(
+        config,
+        add("off", "https://off.example.com/v3/index.json"),
+        add("on", "https://on.example.com/v3/index.json"),
+        add("local", "C:/packages"),
+    )
+    config.write_text(
+        config.read_text("utf-8").replace(
+            "</configuration>",
+            '<disabledPackageSources><add key="off" value="true" /></disabledPackageSources></configuration>',
+        ),
+        "utf-8",
+    )
+    lockfile = place_lockfile(tmp_path / "repo", "packages.lock.json", "packages.lock.json")
+
+    assert nuget_feeds(lockfile, user_config=tmp_path / "missing.config") == ["https://on.example.com/v3/index.json"]
+
+
+def test_a_feed_url_never_carries_a_credential(tmp_path):
+    config = tmp_path / "repo" / "nuget.config"
+    write_nuget_config(config, add("team", "https://someone:s3cret@team.example.com/v3/index.json"))
+    config.write_text(
+        config.read_text("utf-8").replace(
+            "</configuration>",
+            '<packageSourceCredentials><team><add key="Password" value="s3cret" /></team>'
+            "</packageSourceCredentials></configuration>",
+        ),
+        "utf-8",
+    )
+    lockfile = place_lockfile(tmp_path / "repo", "packages.lock.json", "packages.lock.json")
+
+    feeds = nuget_feeds(lockfile, user_config=tmp_path / "missing.config")
+
+    assert feeds == ["https://team.example.com/v3/index.json"]
+    assert "s3cret" not in "".join(feeds)
+
+
+def test_no_nuget_config_anywhere_means_the_public_feed_only(tmp_path):
+    lockfile = place_lockfile(tmp_path / "repo", "packages.lock.json", "packages.lock.json")
+
+    assert nuget_feeds(lockfile, user_config=tmp_path / "missing.config") == [PUBLIC_NUGET_FEED]
+
+
+def test_a_feed_url_drops_a_query_token(tmp_path):
+    config = tmp_path / "repo" / "nuget.config"
+    write_nuget_config(config, add("team", "https://team.example.com/v3/index.json?sig=SECRET123"))
+    lockfile = place_lockfile(tmp_path / "repo", "packages.lock.json", "packages.lock.json")
+
+    feeds = nuget_feeds(lockfile, user_config=tmp_path / "missing.config")
+
+    assert feeds == ["https://team.example.com/v3/index.json"]
+
+
+def test_a_feed_with_an_invalid_port_is_not_a_feed(tmp_path):
+    config = tmp_path / "repo" / "nuget.config"
+    write_nuget_config(
+        config,
+        add("bad", "https://bad.example.com:abc/v3/index.json"),
+        add("ok", "https://ok.example.com/v3/index.json"),
+    )
+    lockfile = place_lockfile(tmp_path / "repo", "packages.lock.json", "packages.lock.json")
+
+    assert nuget_feeds(lockfile, user_config=tmp_path / "missing.config") == ["https://ok.example.com/v3/index.json"]
+
+
+def test_an_unreadable_nuget_config_is_refused_with_its_name(tmp_path):
+    config = tmp_path / "repo" / "nuget.config"
+    config.parent.mkdir()
+    config.write_text("<configuration><oops", encoding="utf-8")
+    lockfile = place_lockfile(tmp_path / "repo", "packages.lock.json", "packages.lock.json")
+
+    with pytest.raises(LockfileError, match="nuget.config"):
+        nuget_feeds(lockfile, user_config=tmp_path / "missing.config")
+
+
+def test_an_oversized_nuget_config_is_refused(tmp_path):
+    config = tmp_path / "repo" / "nuget.config"
+    config.parent.mkdir()
+    config.write_text("<configuration>" + " " * 2_000_000 + "</configuration>", encoding="utf-8")
+    lockfile = place_lockfile(tmp_path / "repo", "packages.lock.json", "packages.lock.json")
+
+    with pytest.raises(LockfileError, match="too large"):
+        nuget_feeds(lockfile, user_config=tmp_path / "missing.config")
+
+
+def test_assets_file_with_only_local_sources_falls_back_to_the_public_feed(tmp_path):
+    lockfile = tmp_path / "obj" / "project.assets.json"
+    lockfile.parent.mkdir()
+    lockfile.write_text(json.dumps({"version": 3, "project": {"restore": {"sources": {"C:/packages": {}}}}}), "utf-8")
+
+    assert nuget_feeds(lockfile) == [PUBLIC_NUGET_FEED]
+
+
+def test_plain_http_is_a_feed_only_on_the_loopback(tmp_path):
+    config = tmp_path / "repo" / "nuget.config"
+    write_nuget_config(
+        config,
+        add("internal", "http://internal.example.com/v3/index.json"),
+        add("local", "http://127.0.0.1:5000/v3/index.json"),
+        add("secure", "https://secure.example.com/v3/index.json"),
+    )
+    lockfile = place_lockfile(tmp_path / "repo", "packages.lock.json", "packages.lock.json")
+
+    assert nuget_feeds(lockfile, user_config=tmp_path / "missing.config") == [
+        "http://127.0.0.1:5000/v3/index.json",
+        "https://secure.example.com/v3/index.json",
+    ]

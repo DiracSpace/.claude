@@ -11,12 +11,14 @@ config.json stays the one place the policy lives.
 """
 
 import json
+import os
 import re
 import shutil
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import date
 from pathlib import Path
+from xml.etree import ElementTree
 
 from lockfiles import NPM
 from store import Config, ConfigError, read_json, write_json
@@ -97,3 +99,76 @@ def apply_pnpm_cooldown(config: Config, today: date, run: Runner = run_command) 
     if skipped:
         report["skipped_excludes"] = skipped
     return report
+
+
+def read_nuget_template(template: Path) -> list[dict]:
+    """Return the template's sources, each with a key and an https URL; refuse anything that is not."""
+    document = read_json(template)
+    sources = document.get("sources") if isinstance(document, dict) else None
+    if not isinstance(sources, list):
+        raise ConfigError(f"{template} must hold a JSON object with a 'sources' list")
+    for source in sources:
+        if (
+            not isinstance(source, dict)
+            or not source.get("key")
+            or not str(source.get("url", "")).startswith("https://")
+        ):
+            raise ConfigError(f"{template}: every source needs a 'key' and an https 'url'")
+    return sources
+
+
+def parse_nuget_config(path: Path) -> ElementTree.Element:
+    """Parse a nuget.config keeping its comments, so a merge does not lose them."""
+    parser = ElementTree.XMLParser(target=ElementTree.TreeBuilder(insert_comments=True))
+    try:
+        root = ElementTree.parse(path, parser).getroot()
+    except ElementTree.ParseError:
+        raise ConfigError(f"{path} cannot be read as XML; fix it before running setup") from None
+    if root is None:
+        raise ConfigError(f"{path} has no root element; fix it before running setup")
+    return root
+
+
+def write_nuget_config(root: ElementTree.Element, path: Path) -> None:
+    """Write beside the file and replace it, so a failed write never leaves a truncated config."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    try:
+        ElementTree.indent(root)
+        ElementTree.ElementTree(root).write(temporary, encoding="utf-8", xml_declaration=True)
+        os.replace(temporary, path)
+    except OSError:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def apply_nuget_sources(template: Path, user_config: Path, environ: Mapping[str, str]) -> dict:
+    """Merge the template's sources into the user's nuget.config. Never writes or returns a credential.
+
+    A source whose key is already there with another URL is left as it is and reported in `conflicts`, by key.
+    A source may name the environment variable `dotnet` reads its credential from (`credential_env`); a source whose
+    variable is empty is reported by key only.
+    """
+    if not template.is_file():
+        return {"applied": False, "note": f"no NuGet sources template at {template}; nothing was set"}
+    sources = read_nuget_template(template)
+    root = parse_nuget_config(user_config) if user_config.is_file() else ElementTree.Element("configuration")
+    section = root.find("packageSources")
+    if section is None:
+        section = ElementTree.SubElement(root, "packageSources")
+    entries = [entry for entry in section if entry.tag == "add"]
+    urls_by_key = {entry.get("key", "").lower(): entry.get("value", "").lower() for entry in entries}
+    known_urls = set(urls_by_key.values())
+    added, conflicts = [], []
+    for source in sources:
+        key, url = source["key"].lower(), source["url"].lower()
+        if key in urls_by_key:
+            if urls_by_key[key] != url:
+                conflicts.append(source["key"])
+        elif url not in known_urls:
+            ElementTree.SubElement(section, "add", key=source["key"], value=source["url"])
+            added.append(source["key"])
+    if added:
+        write_nuget_config(root, user_config)
+    missing = [s["key"] for s in sources if s.get("credential_env") and not environ.get(s["credential_env"])]
+    return {"applied": True, "added": added, "conflicts": conflicts, "missing_credentials": missing}

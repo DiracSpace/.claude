@@ -35,7 +35,7 @@ Do this only when `~/.claude/settings.json` has no `install_gate.py` hook, or `p
 uv run --script $HOME/.claude/skills/safe-install/scripts/package_guard.py setup
 ```
 
-It registers the hook as both PreToolUse and PostToolUse on `Bash|PowerShell`, replacing any earlier install_gate entry and keeping everything else in the file. It also sets pnpm's `minimumReleaseAge` to the cooldown in minutes, and `minimumReleaseAgeExclude` to the trusted npm entries, so pnpm picks older versions itself. Run it again after trusting an npm package.
+It registers the hook as both PreToolUse and PostToolUse on `Bash|PowerShell`, replacing any earlier install_gate entry and keeping everything else in the file. It also sets pnpm's `minimumReleaseAge` to the cooldown in minutes, and `minimumReleaseAgeExclude` to the trusted npm entries, so pnpm picks older versions itself. It merges the sources of `~/.package-guard/nuget-sources.json` (or `--nuget-sources`) into the user `nuget.config`, so private NuGet feeds can be asked for a package's age; `nuget-sources.example.json` shows the shape, and the real list stays out of this repository. Run it again after trusting an npm package.
 
 ### Step 1 — Find the project
 
