@@ -238,6 +238,7 @@ def test_check_prints_every_area_as_json(tmp_path):
         "install-gate",
         "public-guard",
         "conventions",
+        "plugins",
         "claude-sync",
         "clones",
         "remote-env",
@@ -280,3 +281,74 @@ def test_remote_env_warns_without_secret_tool_on_linux():
     check = setup_check.check_remote_env("Linux", which=which, runner=tailscale_runner("Running"))
 
     assert "secret-tool is not on PATH" in check.detail
+
+
+def write_marketplace(home: Path) -> None:
+    (home / ".claude-plugin").mkdir(parents=True)
+    manifest = {"name": "mine", "plugins": [{"name": "work"}, {"name": "finance"}]}
+    (home / ".claude-plugin" / "marketplace.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+
+def test_plugins_warns_with_the_install_commands_when_none_is_enabled(tmp_path):
+    write_marketplace(tmp_path)
+
+    check = setup_check.check_plugins({}, tmp_path)
+
+    assert check.status == "warn"
+    assert "work, finance not enabled" in check.detail
+    assert "marketplace add" in check.fix
+    assert "claude plugin install work@mine" in check.fix
+
+
+def test_plugins_skips_the_marketplace_add_once_it_is_known(tmp_path):
+    write_marketplace(tmp_path)
+    (tmp_path / "plugins").mkdir()
+    (tmp_path / "plugins" / "known_marketplaces.json").write_text('{"mine": {}}', encoding="utf-8")
+
+    check = setup_check.check_plugins({"enabledPlugins": {"work@mine": True}}, tmp_path)
+
+    assert "marketplace add" not in check.fix
+    assert check.fix == "claude plugin install finance@mine"
+
+
+def test_plugins_is_ready_when_every_plugin_is_enabled(tmp_path):
+    write_marketplace(tmp_path)
+
+    check = setup_check.check_plugins({"enabledPlugins": {"work@mine": True, "finance@mine": True}}, tmp_path)
+
+    assert check.status == "ready"
+
+
+def test_plugins_warns_when_the_manifest_cannot_be_read(tmp_path):
+    check = setup_check.check_plugins({}, tmp_path)
+
+    assert check.status == "warn"
+    assert "cannot read" in check.detail
+
+
+def test_plugins_ignores_a_marketplace_name_inside_another_entry(tmp_path):
+    write_marketplace(tmp_path)
+    (tmp_path / "plugins").mkdir()
+    other = {"other": {"installLocation": "C:/x/mine"}}
+    (tmp_path / "plugins" / "known_marketplaces.json").write_text(json.dumps(other), encoding="utf-8")
+
+    check = setup_check.check_plugins({}, tmp_path)
+
+    assert "marketplace add" in check.fix
+
+
+def test_plugins_tells_a_disabled_plugin_to_enable_not_install(tmp_path):
+    write_marketplace(tmp_path)
+
+    check = setup_check.check_plugins({"enabledPlugins": {"work@mine": False, "finance@mine": True}}, tmp_path)
+
+    assert "claude plugin enable work@mine" in check.fix
+    assert "install" not in check.fix
+
+
+def test_plugins_treats_a_non_dict_enabled_plugins_as_empty(tmp_path):
+    write_marketplace(tmp_path)
+
+    check = setup_check.check_plugins({"enabledPlugins": ["work@mine"]}, tmp_path)
+
+    assert check.status == "warn"
