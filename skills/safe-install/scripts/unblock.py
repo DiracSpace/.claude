@@ -24,7 +24,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from lockfiles import LockfileError, read_lockfile
-from package_guard import EXIT_BLOCKED, EXIT_PASSED, Verdict, parse_allow, run_check
+from package_guard import EXIT_BLOCKED, EXIT_PASSED, Verdict, lockfile_feeds, parse_allow, run_check
 from report import blocked_packages, build_record, merge
 from sources import Opener, Sleep
 from store import DEFAULT_HOME, ConfigError, Store, lockfile_stamp_key
@@ -69,8 +69,9 @@ def ignore(
     still_blocked: list[tuple[Path, Verdict]] = []
     lockfiles = list(map(Path, record["lockfiles"]))
     for lockfile in lockfiles:
+        pinned = read_lockfile(lockfile)
         result, code = run_check(
-            read_lockfile(lockfile),
+            pinned,
             lockfile_stamp_key(lockfile),
             str(lockfile),
             store=store,
@@ -78,6 +79,7 @@ def ignore(
             opener=opener,
             sleep=sleep,
             now=now,
+            feeds=lockfile_feeds(lockfile, pinned),
         )
         if code != EXIT_PASSED:
             still_blocked.append((lockfile, result))

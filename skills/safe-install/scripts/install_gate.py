@@ -54,7 +54,7 @@ from pathlib import Path
 from typing import TextIO
 
 from lockfiles import NPM, NUGET, PSGALLERY, PUB, PYPI, Package, find_lockfile, read_lockfile
-from package_guard import EXIT_PASSED, Verdict, run_check
+from package_guard import EXIT_PASSED, Verdict, lockfile_feeds, run_check
 from report import build_record, merge
 from sources import Opener, Sleep, SourceError
 from store import Store, lockfile_stamp_key, package_stamp_key
@@ -637,8 +637,16 @@ class Checker:
         key = lockfile_stamp_key(path)
         if self.store.has_valid_stamp(key, self.now, config.stamp_ttl_hours):
             return None
+        packages = read_lockfile(path)
         verdict, code = run_check(
-            read_lockfile(path), key, str(path), store=self.store, opener=self.opener, sleep=self.sleep, now=self.now
+            packages,
+            key,
+            str(path),
+            store=self.store,
+            opener=self.opener,
+            sleep=self.sleep,
+            now=self.now,
+            feeds=lockfile_feeds(path, packages),
         )
         return None if code == EXIT_PASSED else verdict
 

@@ -19,12 +19,12 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from lockfiles import NPM, NUGET, PSGALLERY, PUB, PYPI, Package
+from lockfiles import NPM, NUGET, PSGALLERY, PUB, PUBLIC_NUGET_FEED, PYPI, Package, feed_url
 
 USER_AGENT = "package-guard-script"
 TIMEOUT_SECONDS = 25
@@ -54,6 +54,10 @@ type Sleep = Callable[[float], None]
 
 class SourceError(RuntimeError):
     pass
+
+
+class AuthRequiredError(SourceError):
+    """The host answered 401 or 403. No credential is ever sent, so the answer is a property of the feed."""
 
 
 class NotFoundError(SourceError):
@@ -130,6 +134,8 @@ def http_text(
         except urllib.error.HTTPError as error:
             if error.code == 404:
                 raise NotFoundError(f"{host} has no such package (HTTP 404)") from None
+            if error.code in (401, 403):
+                raise AuthRequiredError(f"{host} requires authentication (HTTP {error.code})") from None
             if (error.code == 429 or error.code >= 500) and attempt < RETRIES:
                 sleep(retry_after_seconds(error, attempt))
                 continue
@@ -339,9 +345,40 @@ def published_pub(package: Package, **kwargs) -> datetime | None:
     return None
 
 
-def published_nuget(package: Package, **kwargs) -> datetime | None:
-    url = f"https://api.nuget.org/v3/registration5-gz-semver2/{urllib.parse.quote(package.name.lower())}/index.json"
+REGISTRATION_RESOURCES = ("RegistrationsBaseUrl/3.6.0", "RegistrationsBaseUrl/3.4.0", "RegistrationsBaseUrl")
+
+
+def registration_index_url(feed: str, package: Package, **kwargs) -> str:
+    """The registration index of one package on a v3 feed. The public feed's address is known without asking.
+
+    A registration service is followed only at an address `feed_url` accepts: the feed's own answer, which a
+    repository's nuget.config controls, never sends the gate to a plain-http host.
+    """
+    name = urllib.parse.quote(package.name.lower())
+    if feed == PUBLIC_NUGET_FEED:
+        return f"https://api.nuget.org/v3/registration5-gz-semver2/{name}/index.json"
+    service = http_json(feed, **kwargs)
+    resources = service.get("resources", []) if isinstance(service, dict) else []
+    for wanted in REGISTRATION_RESOURCES:
+        for resource in resources:
+            address = resource.get("@id")
+            if resource.get("@type") == wanted and address and feed_url(address):
+                return f"{address.rstrip('/')}/{name}/index.json"
+    raise SourceError(f"{urllib.parse.urlsplit(feed).netloc} lists no registration service")
+
+
+def fetch_index(url: str, index_cache: dict | None, **kwargs) -> object:
+    """Read a registration index, once per run when a cache is given."""
+    if index_cache is not None and url in index_cache:
+        return index_cache[url]
     index = http_json(url, **kwargs)
+    if index_cache is not None:
+        index_cache[url] = index
+    return index
+
+
+def published_on_feed(feed: str, package: Package, index_cache: dict | None = None, **kwargs) -> datetime | None:
+    index = fetch_index(registration_index_url(feed, package, **kwargs), index_cache, **kwargs)
     wanted = package.version.lower()
     for page in index.get("items", []) if isinstance(index, dict) else []:
         entries = page.get("items")
@@ -353,6 +390,82 @@ def published_nuget(package: Package, **kwargs) -> datetime | None:
             if str(catalog.get("version", "")).lower() == wanted and catalog.get("published"):
                 return parse_moment(catalog["published"])
     return None
+
+
+@dataclass(frozen=True)
+class FeedOutcome:
+    """What one feed said about a package: not found, needs authentication, failed, or lists no date."""
+
+    kind: str
+    message: str
+
+
+NOT_FOUND, NEEDS_AUTH, FAILED, NO_DATE = "not_found", "needs_auth", "failed", "no_date"
+
+
+def published_nuget(
+    package: Package,
+    *,
+    feeds: Sequence[str] = (PUBLIC_NUGET_FEED,),
+    served_by: dict[str, str] | None = None,
+    index_cache: dict | None = None,
+    **kwargs,
+) -> datetime | None:
+    """Ask each feed in order and return the publish time from the first one that has the version.
+
+    A feed that fails does not stop the next one. When none serves it, the failures are raised together, with
+    authentication problems first because they are the ones the user can act on. A package every feed answered 404
+    for is reported once, naming the feeds asked.
+    """
+    outcomes: list[FeedOutcome] = []
+    for feed in feeds:
+        host = urllib.parse.urlsplit(feed).netloc
+        try:
+            moment = published_on_feed(feed, package, index_cache, **kwargs)
+        except NotFoundError as error:
+            outcomes.append(FeedOutcome(NOT_FOUND, str(error)))
+            continue
+        except AuthRequiredError as error:
+            outcomes.append(FeedOutcome(NEEDS_AUTH, str(error)))
+            continue
+        except SourceError as error:
+            outcomes.append(FeedOutcome(FAILED, str(error)))
+            continue
+        if moment is not None:
+            if served_by is not None:
+                served_by[package.key] = host
+            return moment
+        outcomes.append(FeedOutcome(NO_DATE, f"{host} lists no publish time for this version"))
+    kinds = {outcome.kind for outcome in outcomes}
+    if kinds == {NOT_FOUND}:
+        asked = ", ".join(urllib.parse.urlsplit(feed).netloc for feed in feeds)
+        raise NotFoundError(f"no such package on any feed (asked: {asked})")
+    if not outcomes or kinds == {NO_DATE}:
+        return None
+    order = {NEEDS_AUTH: 0, FAILED: 1, NOT_FOUND: 2, NO_DATE: 3}
+    raise SourceError("; ".join(outcome.message for outcome in sorted(outcomes, key=lambda o: order[o.kind])))
+
+
+def public_nuget_names(
+    packages: list[Package], *, opener: Opener, sleep: Sleep, index_cache: dict | None = None
+) -> set[str]:
+    """Return the keys of the NuGet packages whose name the public registry knows.
+
+    A name the registry answers 404 for is private. Any other failure counts as known, so the advisory scan still runs.
+    The indexes read are kept in `index_cache`, so the age lookup that follows does not ask again.
+    """
+
+    def knows(package: Package) -> bool:
+        try:
+            fetch_index(registration_index_url(PUBLIC_NUGET_FEED, package), index_cache, opener=opener, sleep=sleep)
+        except NotFoundError:
+            return False
+        except SourceError:
+            return True
+        return True
+
+    with ThreadPoolExecutor(max_workers=REGISTRY_WORKERS) as pool:
+        return {package.key for package, known in zip(packages, pool.map(knows, packages), strict=True) if known}
 
 
 def published_psgallery(package: Package, **kwargs) -> datetime | None:
@@ -373,7 +486,14 @@ PUBLISHED_LOOKUPS = {
 
 
 def published_dates(
-    packages: list[Package], *, opener: Opener = urllib.request.urlopen, sleep: Sleep = time.sleep, cache: dict
+    packages: list[Package],
+    *,
+    opener: Opener = urllib.request.urlopen,
+    sleep: Sleep = time.sleep,
+    cache: dict,
+    feeds: Sequence[str] = (PUBLIC_NUGET_FEED,),
+    served_by: dict[str, str] | None = None,
+    index_cache: dict | None = None,
 ) -> tuple[dict[str, datetime | None], dict[str, str]]:
     """Return each package's publish time (None when the registry has none) and the lookups that failed.
 
@@ -391,7 +511,13 @@ def published_dates(
 
     def lookup(package: Package) -> tuple[Package, datetime | None, str | None]:
         try:
-            return package, PUBLISHED_LOOKUPS[package.ecosystem](package, opener=opener, sleep=sleep), None
+            if package.ecosystem == NUGET:
+                moment = published_nuget(
+                    package, opener=opener, sleep=sleep, feeds=feeds, served_by=served_by, index_cache=index_cache
+                )
+            else:
+                moment = PUBLISHED_LOOKUPS[package.ecosystem](package, opener=opener, sleep=sleep)
+            return package, moment, None
         except SourceError as error:
             return package, None, str(error)
 

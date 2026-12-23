@@ -13,6 +13,8 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 sys.path.insert(0, str(SCRIPTS))
 
+from lockfiles import NUGET, PUBLIC_NUGET_FEED, Package  # noqa: E402
+
 
 def fixture_json(name: str):
     return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
@@ -83,3 +85,23 @@ def gzipped(data: dict) -> bytes:
 
 def no_sleep(seconds: float) -> None:
     return None
+
+
+CONTOSO = Package(NUGET, "Contoso.Example.Models", "10.0.0")
+PRIVATE_FEED = "https://feed.example.com/nuget/v3/index.json"
+FEEDS = [PUBLIC_NUGET_FEED, PRIVATE_FEED]
+PUBLIC_CONTOSO = "registration5-gz-semver2/contoso.example.models/index.json"
+
+
+def registration(published: str) -> dict:
+    return {"items": [{"items": [{"catalogEntry": {"version": "10.0.0", "published": published}}]}]}
+
+
+def feed_routes(published: str, **extra) -> dict:
+    return {
+        "feed.example.com/nuget/v3/index.json": {
+            "resources": [{"@id": "https://feed.example.com/nuget/reg/", "@type": "RegistrationsBaseUrl/3.6.0"}]
+        },
+        "feed.example.com/nuget/reg/contoso.example.models/index.json": registration(published),
+        **extra,
+    }

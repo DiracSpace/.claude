@@ -243,3 +243,27 @@ def test_an_oversized_nuget_config_is_refused(tmp_path):
 
     with pytest.raises(LockfileError, match="too large"):
         nuget_feeds(lockfile, user_config=tmp_path / "missing.config")
+
+
+def test_assets_file_with_only_local_sources_falls_back_to_the_public_feed(tmp_path):
+    lockfile = tmp_path / "obj" / "project.assets.json"
+    lockfile.parent.mkdir()
+    lockfile.write_text(json.dumps({"version": 3, "project": {"restore": {"sources": {"C:/packages": {}}}}}), "utf-8")
+
+    assert nuget_feeds(lockfile) == [PUBLIC_NUGET_FEED]
+
+
+def test_plain_http_is_a_feed_only_on_the_loopback(tmp_path):
+    config = tmp_path / "repo" / "nuget.config"
+    write_nuget_config(
+        config,
+        add("internal", "http://internal.example.com/v3/index.json"),
+        add("local", "http://127.0.0.1:5000/v3/index.json"),
+        add("secure", "https://secure.example.com/v3/index.json"),
+    )
+    lockfile = place_lockfile(tmp_path / "repo", "packages.lock.json", "packages.lock.json")
+
+    assert nuget_feeds(lockfile, user_config=tmp_path / "missing.config") == [
+        "http://127.0.0.1:5000/v3/index.json",
+        "https://secure.example.com/v3/index.json",
+    ]

@@ -4,8 +4,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import install_gate
+import lockfiles
 import pytest
-from guard_helpers import InOrder, Router, no_sleep, place_lockfile
+from guard_helpers import (
+    PRIVATE_FEED,
+    PUBLIC_CONTOSO,
+    InOrder,
+    Router,
+    feed_routes,
+    http_error,
+    no_sleep,
+    place_lockfile,
+)
 from lockfiles import PYPI, Package
 from store import Store, lockfile_stamp_key, package_stamp_key
 
@@ -597,3 +607,27 @@ def test_the_hook_saves_the_fixes_it_found_with_the_report(tmp_path):
     saved = store.read_verdict()
     assert saved["upgrades"] == {"NuGet:Newtonsoft.Json@13.0.3": {"to": "13.0.4", "kind": "patch", "clears": None}}
     assert "13.0.4 (patch)" in saved["report"]
+
+
+def test_the_gate_asks_the_feeds_of_the_lockfiles_project_not_the_working_folder(tmp_path, monkeypatch):
+    project, elsewhere = tmp_path / "project", tmp_path / "elsewhere"
+    project.mkdir()
+    elsewhere.mkdir()
+    (project / "nuget.config").write_text(
+        f'<configuration><packageSources><clear /><add key="team" value="{PRIVATE_FEED}" /></packageSources>'
+        "</configuration>",
+        encoding="utf-8",
+    )
+    lockfile = project / "packages.lock.json"
+    lockfile.write_text(
+        '{"version": 1, "dependencies": {"net8.0": '
+        '{"Contoso.Example.Models": {"type": "Direct", "resolved": "10.0.0"}}}}',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(lockfiles, "default_user_nuget_config", lambda: tmp_path / "no-user-config")
+    monkeypatch.chdir(elsewhere)
+    opener = Router({PUBLIC_CONTOSO: http_error(404), **feed_routes("2024-01-01T00:00:00Z")})
+
+    verdict = install_gate.Checker(Store(tmp_path / "home"), opener, no_sleep, NOW).failing_verdict(lockfile)
+
+    assert verdict is None

@@ -42,6 +42,7 @@ LOCKFILE_FOLDERS = {"project.assets.json": ("obj",), "dotnet-tools.json": (".con
 PUBLIC_NPM_TARBALL = "https://registry.npmjs.org/"
 PUBLIC_NUGET_FEED = "https://api.nuget.org/v3/index.json"
 MAX_NUGET_CONFIG_BYTES = 1_000_000
+LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
 PEER_SUFFIX = re.compile(r"\(.*\)$")
 
 
@@ -241,16 +242,19 @@ def default_user_nuget_config() -> Path:
 
 
 def feed_url(value: str) -> str | None:
-    """Return an http(s) feed URL with no credential in it, or None for a local folder or anything unusable.
+    """Return a feed URL with no credential in it, or None for a local folder or anything unusable.
 
-    The user, password and query are dropped: a token can ride in any of them.
+    Only https is accepted, and plain http for the loopback. The user, password and query are dropped: a token can ride
+    in any of them.
     """
     try:
         parts = urllib.parse.urlsplit(value.strip())
         port = parts.port
     except ValueError:
         return None
-    if parts.scheme not in ("http", "https") or not parts.hostname:
+    if not parts.hostname or parts.scheme not in ("http", "https"):
+        return None
+    if parts.scheme == "http" and parts.hostname not in LOOPBACK_HOSTS:
         return None
     host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
     netloc = f"{host}:{port}" if port else host
@@ -305,7 +309,7 @@ def nuget_feeds(lockfile: Path, user_config: Path | None = None) -> list[str]:
     if lockfile.name == "project.assets.json":
         document = load_json(lockfile.read_text(encoding="utf-8-sig"), "project.assets.json")
         sources = document.get("project", {}).get("restore", {}).get("sources", {})
-        return [url for value in sources if (url := feed_url(value))]
+        return [url for value in sources if (url := feed_url(value))] or [PUBLIC_NUGET_FEED]
     sources: dict[str, str] = {}
     disabled: dict[str, bool] = {}
     start = lockfile.resolve().parent

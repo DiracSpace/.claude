@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 import pytest
 import sources
 from guard_helpers import InOrder, Router, fixture_json, gzipped, http_error, no_sleep
-from lockfiles import NPM, NUGET, PSGALLERY, PUB, PYPI, Package
+from lockfiles import NPM, NUGET, PSGALLERY, PUB, PUBLIC_NUGET_FEED, PYPI, Package
 from sources import SourceError, http_json, parse_moment, published_dates, scan
 
 LODASH = Package(NPM, "lodash", "4.17.20")
@@ -240,3 +240,122 @@ def test_psgallery_rejects_names_that_would_change_the_query():
 
     assert "not a valid PowerShell Gallery name" in next(iter(errors.values()))
     assert router.requests == []
+
+
+PRIVATE_FEED = "https://feed.example.com/nuget/v3/index.json"
+CONTOSO = Package(NUGET, "Contoso.Example.Models", "10.0.0")
+PUBLIC_REGISTRATION = "registration5-gz-semver2/contoso.example.models/index.json"
+
+
+def private_feed_routes(**extra) -> dict:
+    return {
+        "feed.example.com/nuget/v3/index.json": {
+            "resources": [
+                {"@id": "https://feed.example.com/nuget/search/", "@type": "SearchQueryService"},
+                {"@id": "https://feed.example.com/nuget/reg/", "@type": "RegistrationsBaseUrl/3.6.0"},
+            ]
+        },
+        "feed.example.com/nuget/reg/contoso.example.models/index.json": {
+            "items": [{"items": [{"catalogEntry": {"version": "10.0.0", "published": "2025-01-02T03:04:05+00:00"}}]}]
+        },
+        **extra,
+    }
+
+
+def test_nuget_date_comes_from_the_feed_that_serves_the_version():
+    router = Router({PUBLIC_REGISTRATION: http_error(404), **private_feed_routes()})
+    served_by: dict = {}
+
+    dates, errors = published_dates(
+        [CONTOSO],
+        opener=router,
+        sleep=no_sleep,
+        cache={},
+        feeds=[PUBLIC_NUGET_FEED, PRIVATE_FEED],
+        served_by=served_by,
+    )
+
+    assert errors == {}
+    assert dates[CONTOSO.key] == datetime(2025, 1, 2, 3, 4, 5, tzinfo=UTC)
+    assert served_by == {CONTOSO.key: "feed.example.com"}
+
+
+def ask_contoso(router):
+    return published_dates([CONTOSO], opener=router, sleep=no_sleep, cache={}, feeds=[PUBLIC_NUGET_FEED, PRIVATE_FEED])
+
+
+def test_a_package_no_feed_knows_is_reported_once_naming_every_feed():
+    router = Router(
+        {
+            PUBLIC_REGISTRATION: http_error(404),
+            "feed.example.com/nuget/v3/index.json": private_feed_routes()["feed.example.com/nuget/v3/index.json"],
+            "feed.example.com/nuget/reg/": http_error(404),
+        }
+    )
+
+    dates, errors = ask_contoso(router)
+
+    assert dates[CONTOSO.key] is None
+    assert errors[CONTOSO.key] == "no such package on any feed (asked: api.nuget.org, feed.example.com)"
+
+
+def test_a_feed_that_answers_401_is_reported_as_needing_authentication_by_host():
+    router = Router({PUBLIC_REGISTRATION: http_error(404), "feed.example.com/nuget/v3/index.json": http_error(401)})
+
+    _, errors = ask_contoso(router)
+
+    assert "feed.example.com requires authentication (HTTP 401)" in errors[CONTOSO.key]
+    assert "api.nuget.org has no such package" in errors[CONTOSO.key]
+
+
+def test_a_feed_that_serves_the_version_wins_over_an_earlier_feed_that_failed():
+    router = Router({PUBLIC_REGISTRATION: http_error(500), **private_feed_routes()})
+
+    dates, errors = ask_contoso(router)
+
+    assert errors == {}
+    assert dates[CONTOSO.key] == datetime(2025, 1, 2, 3, 4, 5, tzinfo=UTC)
+
+
+def test_a_registration_service_on_plain_http_is_not_followed():
+    router = Router(
+        {
+            PUBLIC_REGISTRATION: http_error(404),
+            "feed.example.com/nuget/v3/index.json": {
+                "resources": [{"@id": "http://internal.example.com/reg/", "@type": "RegistrationsBaseUrl/3.6.0"}]
+            },
+        }
+    )
+
+    _, errors = ask_contoso(router)
+
+    assert "feed.example.com lists no registration service" in errors[CONTOSO.key]
+    assert not any("internal.example.com" in url for url in router.urls())
+
+
+def test_an_authentication_failure_leads_the_combined_message():
+    router = Router({PUBLIC_REGISTRATION: http_error(404), "feed.example.com/nuget/v3/index.json": http_error(403)})
+
+    _, errors = ask_contoso(router)
+
+    assert errors[CONTOSO.key].startswith("feed.example.com requires authentication (HTTP 403)")
+
+
+def test_the_public_registry_is_asked_once_for_a_package_it_knows_when_it_is_first_in_line():
+    router = Router(
+        {
+            PUBLIC_REGISTRATION: gzipped(
+                private_feed_routes()["feed.example.com/nuget/reg/contoso.example.models/index.json"]
+            )
+        }
+    )
+    index_cache: dict = {}
+
+    known = sources.public_nuget_names([CONTOSO], opener=router, sleep=no_sleep, index_cache=index_cache)
+    dates, _ = published_dates(
+        [CONTOSO], opener=router, sleep=no_sleep, cache={}, feeds=[PUBLIC_NUGET_FEED], index_cache=index_cache
+    )
+
+    assert known == {CONTOSO.key}
+    assert dates[CONTOSO.key] == datetime(2025, 1, 2, 3, 4, 5, tzinfo=UTC)
+    assert sum(PUBLIC_REGISTRATION in url for url in router.urls()) == 1
