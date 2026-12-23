@@ -36,6 +36,7 @@ Output: the verdict as JSON on stdout and, with --output, in a file. Exit codes:
 
 import argparse
 import json
+import os
 import sys
 import time
 import urllib.request
@@ -44,8 +45,16 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
-from lockfiles import NPM, LockfileError, Package, canonical_ecosystem, read_lockfile
-from machine_setup import DEFAULT_SETTINGS, Runner, apply_pnpm_cooldown, hook_command, register_hook, run_command
+from lockfiles import NPM, LockfileError, Package, canonical_ecosystem, default_user_nuget_config, read_lockfile
+from machine_setup import (
+    DEFAULT_SETTINGS,
+    Runner,
+    apply_nuget_sources,
+    apply_pnpm_cooldown,
+    hook_command,
+    register_hook,
+    run_command,
+)
 from sources import SEVERITIES, Opener, Sleep, SourceError, published_dates, scan
 from store import (
     DEFAULT_HOME,
@@ -254,6 +263,8 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
 
     setup = commands.add_parser("setup", help="register the install gate hook and set pnpm's cooldown")
     setup.add_argument("--settings", type=Path, default=DEFAULT_SETTINGS, help="default ~/.claude/settings.json")
+    setup.add_argument("--nuget-sources", type=Path, help="NuGet sources template; default <home>/nuget-sources.json")
+    setup.add_argument("--nuget-config", type=Path, help="user nuget.config to merge into; default the machine's")
     return parser.parse_args(argv)
 
 
@@ -279,8 +290,16 @@ def main(
             changed = register_hook(args.settings, command)
             pnpm = apply_pnpm_cooldown(store.load_config(), (now or datetime.now(UTC)).date(), run)
             hook = {"settings": str(args.settings), "command": command, "changed": changed}
-            print(json.dumps({"hook": hook, "pnpm": pnpm}, indent=2))
-            return EXIT_PASSED
+            try:
+                nuget = apply_nuget_sources(
+                    args.nuget_sources or args.home / "nuget-sources.json",
+                    args.nuget_config or default_user_nuget_config(),
+                    os.environ,
+                )
+            except ConfigError as error:
+                nuget = {"applied": False, "error": str(error)}
+            print(json.dumps({"hook": hook, "pnpm": pnpm, "nuget": nuget}, indent=2))
+            return EXIT_BAD_INPUT if "error" in nuget else EXIT_PASSED
         if args.command == "trust":
             check_trust_pattern(args.name)
             entry = TrustEntry(

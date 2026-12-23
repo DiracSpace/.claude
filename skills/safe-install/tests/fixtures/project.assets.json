@@ -1,7 +1,22 @@
 {
   "version": 3,
   "libraries": {
-    "Newtonsoft.Json/13.0.3": {"sha512": "x", "type": "package", "path": "newtonsoft.json/13.0.3"},
-    "MyApp.Core/1.0.0": {"type": "project", "path": "../MyApp.Core/MyApp.Core.csproj"}
+    "Newtonsoft.Json/13.0.3": {
+      "sha512": "x",
+      "type": "package",
+      "path": "newtonsoft.json/13.0.3"
+    },
+    "MyApp.Core/1.0.0": {
+      "type": "project",
+      "path": "../MyApp.Core/MyApp.Core.csproj"
+    }
+  },
+  "project": {
+    "restore": {
+      "sources": {
+        "https://api.nuget.org/v3/index.json": {},
+        "https://feed.example.com/nuget/v3/index.json": {}
+      }
+    }
   }
 }

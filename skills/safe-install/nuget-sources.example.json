@@ -1,0 +1,9 @@
+{
+  "sources": [
+    {
+      "key": "example-feed",
+      "url": "https://feed.example.com/nuget/v3/index.json",
+      "credential_env": "EXAMPLE_FEED_TOKEN"
+    }
+  ]
+}

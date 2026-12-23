@@ -146,7 +146,7 @@ Dependencies resolve to releases at least seven days old (`exclude-newer` in `py
 
 Lockfiles: `pnpm-lock.yaml`, `uv.lock`, `pubspec.lock`, `packages.lock.json`, `obj/project.assets.json`, `.config/dotnet-tools.json`. The policy and the packages you trust (your own, a private feed) live in `~/.package-guard/config.json`; see `scripts/store.py`. Malware is never bypassable.
 
-`settings.json` is never committed: Claude Code writes to it, and it holds machine paths and plugin names. Each machine runs `package_guard.py setup` once. It registers the hook (keeping the rest of the file) and sets pnpm's own `minimumReleaseAge` from the same cooldown. Commands that restore packages as a side effect (`uv run`, `dotnet build`, `flutter run`...) get a malware-only check.
+`settings.json` is never committed: Claude Code writes to it, and it holds machine paths and plugin names. Each machine runs `package_guard.py setup` once. It registers the hook (keeping the rest of the file) and sets pnpm's own `minimumReleaseAge` from the same cooldown. It also merges the NuGet sources listed in `~/.package-guard/nuget-sources.json` (or the file named by `--nuget-sources`) into the user `nuget.config`, leaving the sources already there alone (one whose key exists with another URL is listed under `conflicts`, by key); `skills/safe-install/nuget-sources.example.json` shows the shape with placeholder values, and the real list stays outside this repository. Setup never writes a credential: a source may name the environment variable it reads its credential from (`credential_env`), and setup lists the sources whose variable is empty, by key only. Commands that restore packages as a side effect (`uv run`, `dotnet build`, `flutter run`...) get a malware-only check.
 
 ## Plugins
 
