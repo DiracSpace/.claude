@@ -320,6 +320,13 @@ def starting_doc(world: str, name: str, environ: Mapping[str, str]) -> Path | No
     return None
 
 
+def describe_environment(spec: Mapping[str, object]) -> str:
+    """The tier, then what a session can read there, such as `nonprod: logs`."""
+    targets: object = spec.get("targets")
+    offered: str = f": {', '.join(targets)}" if isinstance(targets, dict) and targets else ""
+    return f"{spec.get('tier', '?')}{offered}"
+
+
 def environments_line(world: str, environ: Mapping[str, str]) -> str | None:
     """One line naming the world's remote environments and their tiers, from its private descriptor."""
     folder: str | None = VAULT_FOLDERS.get(world)
@@ -336,7 +343,8 @@ def environments_line(world: str, environ: Mapping[str, str]) -> str | None:
     if not isinstance(environments, dict) or not environments:
         return None
     named: list[str] = [
-        f"{name} ({spec.get('tier', '?')})" if isinstance(spec, dict) else name for name, spec in environments.items()
+        f"{name} ({describe_environment(spec)})" if isinstance(spec, dict) else name
+        for name, spec in environments.items()
     ]
     return (
         f"- Environments: {', '.join(named)}. Reach them only through the remote-env skill;"

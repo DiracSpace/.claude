@@ -20,7 +20,7 @@ Every file belongs to exactly one architectural component: in EdWire, an Applica
 
 1. **Code on the current branch.** Read the actual code path: entry point, handler, mapping, persistence. Cite files.
 2. **Configuration.** In the Startup world, the effective value comes from the infrastructure-as-code (`iac`) and the deployment platform (`deploy`) in the `infra` repository, not from `appsettings*.json` defaults. For EdWire, the effective value for an environment comes from the devops repository (see `docs/edwire/architecture/environments.md`), not from `appsettings*.json` defaults.
-3. **Runtime data.** Only read-only, and only under the user's existing rules for environment access.
+3. **Runtime data.** Only read-only, and only under the user's existing rules for environment access. When the World bootstrap lists `logs` for the environment, read them with the `remote-env` skill.
 4. **Git history, last.** Use it to explain *why* or *since when*, never to establish *what* the code does. See `git-investigation.md`.
 
 ## 4. Before asking the user to act

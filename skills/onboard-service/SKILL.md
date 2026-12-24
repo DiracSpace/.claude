@@ -1,17 +1,18 @@
 ---
 name: onboard-service
-description: Onboards a service in a world's remote environment so the remote-env skill can query it read-only. For Postgres, it finds the instance on the node over Tailscale SSH, creates or updates a read-only user through docker exec, stores a generated password in the OS secret store, and adds the target to the private descriptor. Use when the user wants to connect a new database, add a target, or rotate a read-only user's password.
-argument-hint: "<world>/<env> [postgres <container> <target>]"
-allowed-tools: Bash(uv run --script *onboard.py discover *) Bash(uv run --script *onboard.py postgres *)
+description: Onboards a service in a world's remote environment so the remote-env skill can query it read-only. For Postgres, it finds the instance on the node over Tailscale SSH, creates or updates a read-only user through docker exec, stores a generated password in the OS secret store, and adds the target to the private descriptor. For Elasticsearch logs, it prints the Kibana steps for a personal read-only API key and adds the target. Use when the user asks how to set up or connect a database or log source, or wants to add a target or renew a password or an expired API key.
+argument-hint: "<world>/<env> [postgres <container> <target> | elasticsearch <target>]"
+allowed-tools: Bash(uv run --script *onboard.py discover *) Bash(uv run --script *onboard.py postgres *) Bash(uv run --script *onboard.py elasticsearch *)
 ---
 
-Onboarding is the one write the remote-env workflow makes on a server. It creates a database user, so it runs as a plan first and changes nothing until the user approves that exact plan. [`scripts/onboard.py`](./scripts/onboard.py) drives it. Each kind of service has its own module beside it; [`scripts/postgres.py`](./scripts/postgres.py) is the first.
+Onboarding is the one write the remote-env workflow makes on a server. It creates a database user, so it runs as a plan first and changes nothing until the user approves that exact plan. [`scripts/onboard.py`](./scripts/onboard.py) drives it. Each kind of service has its own module beside it; [`scripts/postgres.py`](./scripts/postgres.py) and [`scripts/elastic_logs.py`](./scripts/elastic_logs.py). The steps below are for Postgres; Elasticsearch has its own section.
 
 The script is `uv run --script $HOME/.claude/skills/onboard-service/scripts/onboard.py` (below: `onboard`). It reuses the remote-env skill's descriptor, node lookup, SSH command and secret store.
 
 | Kind | Admin access | What it creates |
 | --- | --- | --- |
 | `postgres` | `docker exec -i <container> psql` as the image's admin user, on the node | One login role per instance with `pg_read_all_data` (every table in every database, now and later; Postgres 14+), `default_transaction_read_only = on`, a 30 s statement timeout and a 5-connection limit |
+| `elasticsearch` | None: the user creates the key in Kibana, signed in as themselves | A personal API key that reads the listed log streams only. It expires in 90 days; outside production an expiry is optional |
 
 End state: the target is in `Personal-Vault/<World>/environments.json`, its password is in this machine's secret store, and a read-only query through remote-env answers. Nobody has seen the password.
 
@@ -65,6 +66,19 @@ uv run --script ~/.claude/skills/remote-env/scripts/remote_env.py query <world>/
 ```
 
 Report the user and `read_only = on`. On another machine, the user stores the password there by running this step again with `--apply` (it rotates the password for every machine), or by setting it with `remote_env.py secret set` if they keep it elsewhere.
+
+## Elasticsearch logs
+
+[`SETUP.md`](./SETUP.md) is the same setup written for the user, from finding the address to the first query. When they ask how to set it up or get stuck, read it and guide them one step at a time.
+
+Nothing here contacts the cluster, so there is no server write to approve; only the descriptor changes.
+
+1. **Gather.** The log streams come from the world's Vault note, `Personal-Vault/<World>/Architecture/logs.md`. Take the deployment's real name from the Vault notes when they list it. Otherwise ask the user for its address, and never for the key. A Kibana address (`.kb.`) becomes the Elasticsearch one by changing that part to `.es.`.
+2. **Plan.** `onboard elasticsearch <world>/<env>/<target> --url <url> --stream <pattern> [--stream ...] [--tier <tier>]`. The tier is required for a new environment. Show the plan and ask for a yes.
+3. **Apply.** Run it again with `--apply`, and give the user the Kibana steps it prints. They create the key and store it with `secret set`, in their own terminal.
+4. **Verify.** `remote_env check`, then one count through `remote_env logs`, with the approval the tier needs. Then offer `remote_env sdlc-connections`.
+
+**Renewing a key** needs no onboarding: the user creates another key in Kibana with the same restriction (step 2 prints it again), and `secret set` replaces the key and records its new expiry. Then verify.
 
 ## Adding a kind
 

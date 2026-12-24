@@ -7,6 +7,7 @@
 | `/remote-env list` | Shows each environment's tier, node, online state and whether its passwords are set |
 | `/remote-env check` | Reports Tailscale, the secret store and the descriptors, with the fix for each gap |
 | `/remote-env constelutions/production/fincaapp how many projects were created this week?` | Asks once to approve production, then runs a read-only query through the tunnel |
+| `/remote-env edwire/qa/logs which services logged errors in the last two hours?` | Counts the errors by service, then reads the few rows that matter |
 
 **Refuses:** a production query without the session's approval; any write to production; a destructive or schema statement on nonprod; `secret set` from anywhere but the user's own terminal.
 
@@ -29,6 +30,22 @@ remote_env query constelutions/production/fincaapp --approved \
 Four projects were created this week (constelutions/production, read-only).
 ```
 
+## Logs behind an error
+
+```
+> the invite fails in QA, no idea why
+
+remote_env logs edwire/qa/logs --since 2h \
+  --esql 'FROM <streams> | WHERE log.level == "Error" | STATS c = COUNT(*) BY service.name, error.type | SORT c DESC'
+
+{ "tier": "nonprod", "rows": [{"c": 12, "service.name": "Acme.Invites", "error.type": "TimeoutException"}], ... }
+
+remote_env logs edwire/qa/logs --since 2h \
+  --esql 'FROM <streams> | WHERE error.type == "TimeoutException" | KEEP @timestamp, message, trace.id | SORT @timestamp DESC | LIMIT 5'
+
+All 12 errors in the last two hours are timeouts in the invites service (edwire/qa, read-only).
+```
+
 ## A password not set yet
 
 ```
@@ -36,8 +53,8 @@ Four projects were created this week (constelutions/production, read-only).
 
 constelutions/production  production  node online  fincaapp: password not set
 
-Run this yourself, so the password goes straight to the OS secret store:
-! uv run --script ~/.claude/skills/remote-env/scripts/remote_env.py secret set constelutions/production/fincaapp
+Run this in your own terminal, so the password goes straight to the OS secret store:
+uv run --script "$HOME/.claude/skills/remote-env/scripts/remote_env.py" secret set constelutions/production/fincaapp
 ```
 
 ## A refused write

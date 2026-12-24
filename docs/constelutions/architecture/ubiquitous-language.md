@@ -53,6 +53,9 @@ Canonical terms for the Startup world. The rules for this glossary are in `rules
 | **Email provider** (`mail`) | The email delivery provider | External | Relay | |
 | **Captcha token** | The one-time token from a solved captcha puzzle | Request body | A session token | |
 | **Environment tier** | What a session may do in an environment: `local`, `nonprod` or `production` | `rules/remote-environments.md` | The environment's name | access level |
+| **Dumps folder** | `<root>/dumps/`: database dumps and log files for debugging. The user's own files are at its top | Beside the world folders | A backup | dumps |
+| **Log export** | Log rows Claude saved with `remote-env`, deleted once the issue is resolved | `<root>/dumps/remote-env/` | A dump, which is a database's content | log dump |
+| **Target** | One system a session can read in an environment. The sdlc plugin calls it a *connection* | `environments.json` in the Vault | The environment | data source |
 | **Private-network node** (`private-network`) | A machine joined to the private network | The Vault role map | A deployment-platform server | |
 
 ## FincaApp

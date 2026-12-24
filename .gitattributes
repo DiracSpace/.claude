@@ -1,2 +1,4 @@
 *.sh text eol=lf
 *.ps1 text eol=crlf
+# Git takes a PDF with no NUL byte for text, and changing its line endings corrupts it.
+*.pdf binary

@@ -275,7 +275,7 @@ def test_session_context_gives_the_world_bootstrap_with_absolute_paths(tmp_path)
     assert "  - overview.md: Constelutions: overview" in context
     assert f"read {vault / 'overview.md'}, {vault / 'ubiquitous-language.md'}, {repository / 'CONTEXT.md'}" in context
     assert "Plan mode does not skip this." in context
-    assert "rules/startup/components.md" in context
+    assert str(Path("rules/startup/components.md")) in context
 
 
 def test_bootstrap_names_the_worlds_environments_and_tiers(tmp_path):
@@ -283,14 +283,22 @@ def test_bootstrap_names_the_worlds_environments_and_tiers(tmp_path):
     repository = make_repository(tmp_path / "workspace" / "constelutions" / "app")
     descriptor = tmp_path / "workspace" / "Personal-Vault" / "Constelutions" / "environments.json"
     descriptor.write_text(
-        json.dumps({"environments": {"local": {"tier": "local"}, "production": {"tier": "production"}}}),
+        json.dumps(
+            {
+                "environments": {
+                    "local": {"tier": "local"},
+                    "production": {"tier": "production", "targets": {"logs": {}}},
+                }
+            }
+        ),
         encoding="utf-8",
     )
 
     context, _ = repo_world.session_context(payload(repository), environ)
 
-    assert "- Environments: local (local), production (production). Reach them only through the remote-env skill" in (
-        context
+    assert (
+        "- Environments: local (local), production (production: logs). Reach them only through the remote-env skill"
+        in (context)
     )
 
 
@@ -375,7 +383,9 @@ def test_a_repository_outside_the_root_and_missing_vault_notes_are_gaps(tmp_path
     assert "the repository is outside the workspace root" in notice
 
 
-def test_machine_gaps_point_at_setup(tmp_path):
+def test_machine_gaps_point_at_setup(tmp_path, monkeypatch):
+    # Without a workspace root the script falls back to the home folder, which on a ready machine has a worlds file.
+    monkeypatch.setattr(repo_world.Path, "home", lambda: tmp_path / "home")
     repository = make_repository(tmp_path / "repo")
     environ = {"CLAUDE_CONFIG_DIR": str(tmp_path / "empty-home")}
 
