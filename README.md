@@ -113,6 +113,7 @@ Then, in a Claude session, run `/setup`. It checks each piece a machine needs an
 | `workspace-root` | `CLAUDE_WORKSPACE_ROOT` in `~/.claude/settings.json` (`env`): the folder holding the world folders and Personal-Vault (default `~/Documents`) |
 | `worlds-file`, `vault-notes` | The private worlds file and the Vault's `Architecture/` notes exist (never read) |
 | `world-hooks`, `install-gate` | The SessionStart and SubagentStart hooks, and the package install gate |
+| `public-guard` | The [public guard](#public-guard) hook, on both the Bash and PowerShell tools |
 | `conventions` | `claudeMdExcludes` keeps the large synced convention rules out of every session |
 | `claude-sync`, `clones` | Synced content is active, and every clone has `claude.world` |
 
@@ -142,11 +143,25 @@ Dependencies resolve to releases at least seven days old (`exclude-newer` in `py
 | `/safe-install [packages]` | pnpm flow: resolve with `--lockfile-only`, check, `pnpm install --frozen-lockfile` |
 | `scripts/package_guard.py` | The checker: `check <lockfile>`, `check-package <eco> <name> <version>`, `trust` |
 | `scripts/install_gate.py` | PreToolUse and PostToolUse hook: denies unsafe install commands, checks lockfiles after a resolve |
+| `scripts/shell_command.py` | Reads a Bash or PowerShell command line, for the install gate and the [public guard](#public-guard) |
 | `rules/package-installs.md` | The same process for uv, Dart, NuGet and PowerShell |
 
 Lockfiles: `pnpm-lock.yaml`, `uv.lock`, `pubspec.lock`, `packages.lock.json`, `obj/project.assets.json`, `.config/dotnet-tools.json`. The policy and the packages you trust (your own, a private feed) live in `~/.package-guard/config.json`; see `scripts/store.py`. Malware is never bypassable.
 
 `settings.json` is never committed: Claude Code writes to it, and it holds machine paths and plugin names. Each machine runs `package_guard.py setup` once. It registers the hook (keeping the rest of the file) and sets pnpm's own `minimumReleaseAge` from the same cooldown. It also merges the NuGet sources listed in `~/.package-guard/nuget-sources.json` (or the file named by `--nuget-sources`) into the user `nuget.config`, leaving the sources already there alone (one whose key exists with another URL is listed under `conflicts`, by key); `skills/safe-install/nuget-sources.example.json` shows the shape with placeholder values, and the real list stays outside this repository. Setup never writes a credential: a source may name the environment variable it reads its credential from (`credential_env`), and setup lists the sources whose variable is empty, by key only. Commands that restore packages as a side effect (`uv run`, `dotnet build`, `flutter run`...) get a malware-only check.
+
+## Public guard
+
+This repository is public. `skills/public-guard/` is a PreToolUse hook on the Bash and PowerShell tools that reviews what a commit, push, issue or pull request text would publish from this repository or its worktrees, and denies anything that shows how the worlds are built. It also denies a command whose text it cannot read; `skills/public-guard/SKILL.md` lists those shapes and what to do instead.
+
+Register it once per machine, and run the same check by hand with `scan` (add `--push` for the commits not yet pushed):
+
+```bash
+uv run --script ~/.claude/skills/public-guard/scripts/public_guard.py register
+uv run --script ~/.claude/skills/public-guard/scripts/public_guard.py scan
+```
+
+Issues and pull requests start from the templates in `.github/`.
 
 ## Plugins
 

@@ -21,6 +21,15 @@ Move the detail to Personal-Vault/<World>/Architecture/ and leave a role word or
 
 The model moves the product name and the flow to the Vault note, writes `login` and a pointer in `docs/flow.md`, and commits again.
 
+## A command it cannot read
+
+```
+> gh issue create --title "Fix" --body "$(cat notes.md)"
+public-guard cannot read what this would publish: the title or body is filled in at run time; write it literally or pass it with --body-file. ...
+```
+
+The model passes the file with `--body-file notes.md` and runs the command again.
+
 ## A clean check
 
 ```

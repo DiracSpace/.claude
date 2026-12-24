@@ -148,10 +148,14 @@ def test_hooks_are_found_in_settings():
 
 
 def test_public_guard_check_needs_the_hook_in_pre_tool_use():
-    registered = {
-        "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"command": "uv run --script y/public_guard.py hook"}]}]}
-    }
+    hook = {"command": "uv run --script y/public_guard.py hook"}
+    registered = {"hooks": {"PreToolUse": [{"matcher": "Bash|PowerShell", "hooks": [hook]}]}}
+    bash_only = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [hook]}]}}
     assert setup_check.check_public_guard(registered).status == "ready"
+    assert setup_check.check_public_guard(bash_only).detail == "the guard does not watch PowerShell"
+    for everything in ("", "*"):
+        catch_all = {"hooks": {"PreToolUse": [{"matcher": everything, "hooks": [hook]}]}}
+        assert setup_check.check_public_guard(catch_all).status == "ready"
     assert setup_check.check_public_guard({}).status == "needed"
 
 

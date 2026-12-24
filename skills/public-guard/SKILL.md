@@ -5,7 +5,22 @@ argument-hint: "[--push]"
 allowed-tools: Read Edit Bash(uv run --script *public_guard.py scan*)
 ---
 
-This repository is public. A hook, [`scripts/public_guard.py`](./scripts/public_guard.py), reads what a `git commit`, `git push` or `gh pr/issue create|edit|comment` would publish. A fresh model review follows [`RUBRIC.md`](./RUBRIC.md), and the hook denies the command when it finds anything that helps a stranger map the user's networks. The same check runs by hand with this skill. The guard covers only `~/.claude` and its worktrees.
+This repository is public. A hook, [`scripts/public_guard.py`](./scripts/public_guard.py), reads what a `git commit`, `git push` or `gh pr/issue create|edit|comment|review` would publish, from the Bash and PowerShell tools, on Windows and Linux. A fresh model review follows [`RUBRIC.md`](./RUBRIC.md), and the hook denies the command when it finds anything that helps a stranger map the user's networks. The same check runs by hand with this skill. The guard covers only `~/.claude` and its worktrees.
+
+## Commands it refuses to read
+
+The guard denies a publishing command whose text it cannot read. The denial says so and asks for the command to be fixed and run again:
+
+| Shape | Use instead |
+| --- | --- |
+| A title or body filled at run time (`$VAR`, `$(cat file)`) | The text itself, a quoted here-document, or `--body-file` |
+| A body piped or redirected to `--body-file -` | A quoted here-document, or a file path |
+| A path holding a variable the hook's environment lacks | A literal path |
+| A body file that does not exist | The path of the file as it is now |
+| An option whose value is an expression in parentheses (`--body (...)`) | The text itself, or a file path |
+| A body file behind a command that may change it (a redirect, a copy, a variable assignment) | Write the file in its own command first. Only `cd`, plain reads and `git add`/`status`/`diff`/`log`/`fetch`/`commit`/`push` may come before |
+
+A reviewer that cannot start is a different denial: it names what it looked for and how to run the check by hand.
 
 ## Ground rules
 
