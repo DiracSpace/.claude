@@ -11,6 +11,8 @@ The user works in three separate worlds. Before investigating code, work out whi
 
 `<root>` is the workspace root, `$CLAUDE_WORKSPACE_ROOT`, set per machine by `/setup` in `~/.claude/settings.json` (`env`). It defaults to `~/Documents`. The SessionStart hook resolves it and prints absolute paths, so use those.
 
+Beside the worlds, `<root>/dumps/` holds database dumps and log files for debugging, from any world. It is not a repository and nothing in it is committed. The user's own files sit at its top; Claude's log exports sit in `dumps/remote-env/` and are deleted once the issue is resolved.
+
 Older clones may still sit directly under the root, or in folders such as `projects/` or `edwire-backup/`. Judge those by their remote, not their folder.
 
 ## How to decide

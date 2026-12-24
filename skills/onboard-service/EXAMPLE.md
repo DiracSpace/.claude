@@ -6,6 +6,8 @@
 | --- | --- |
 | `/onboard-service constelutions/production` | Discovers the Postgres containers on the VPS and asks which one to onboard |
 | `/onboard-service constelutions/production postgres pg-client client-postgres` | Prints the plan, asks for a yes, applies it, then verifies with a read-only query |
+| `/onboard-service edwire/qa elasticsearch logs` | Prints the Kibana steps for a read-only key, and adds the log target after a yes |
+| "How do I set up the logs of a new environment?" | Guides the user through [`SETUP.md`](./SETUP.md), one step at a time |
 
 **Refuses:** to apply without a plan the user approved; to onboard production when the user's message didn't ask for it; to read a container's environment; to show the generated password.
 

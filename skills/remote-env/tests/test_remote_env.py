@@ -7,6 +7,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
+import kind_postgres  # noqa: E402
+import model  # noqa: E402
+import output  # noqa: E402
 import remote_env  # noqa: E402
 
 DESCRIPTOR = {
@@ -170,7 +173,8 @@ def test_parse_descriptor_reads_every_environment():
 
     assert problems == []
     assert [env.name for env in environments] == ["local", "qa", "production"]
-    assert environments[2].targets["app"].port == 5434
+    target = environments[2].targets["app"]
+    assert isinstance(target, model.Target) and target.port == 5434
 
 
 @pytest.mark.parametrize(
@@ -358,12 +362,31 @@ def test_rows_are_masked(environ):
 
 
 def test_rows_beyond_the_limit_are_truncated(environ):
-    rows = [(index,) for index in range(remote_env.MAX_ROWS + 5)]
+    rows = [(index,) for index in range(model.MAX_ROWS + 5)]
 
     result, _ = run_query(environ, "constelutions/local/app", connection=FakeConnection(rows))
 
-    assert result["row_count"] == remote_env.MAX_ROWS
+    assert result["row_count"] == model.MAX_ROWS
     assert result["truncated"] is True
+
+
+def test_a_large_result_is_limited_and_says_how_to_narrow(environ):
+    rows = [("x" * 1_000,) for _ in range(100)]
+
+    result, _ = run_query(environ, "constelutions/local/app", connection=FakeConnection(rows))
+
+    assert len(output.serialize(result)) < 30_000
+    assert result["truncated"] is True and 0 < result["row_count"] < 100
+    assert "select fewer columns" in result["hint"]
+
+
+def test_an_error_that_quotes_a_huge_value_is_cut(environ):
+    failing = FakeConnection([], error=ValueError("invalid input: " + "x" * 50_000))
+
+    with pytest.raises(model.QueryError) as raised:
+        run_query(environ, "constelutions/local/app", connection=failing)
+
+    assert len(str(raised.value)) == output.MAX_ERROR_CHARS
 
 
 def test_secret_status_never_prints_the_value(environ):
@@ -653,4 +676,4 @@ def test_a_delete_hidden_after_a_quoted_comment_marker_is_refused_in_nonprod():
     ],
 )
 def test_strip_sql_removes_comments_and_literals_in_order(sql, stripped):
-    assert remote_env.strip_sql(sql) == stripped
+    assert kind_postgres.strip_sql(sql) == stripped

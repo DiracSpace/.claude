@@ -66,3 +66,6 @@ These entries are unverified: they were inferred from the proto file names (`reg
 | **Lifecycle** | The devops folder that defines the ApplicationSets for a stage | — |
 | **Environment tier** | What a session may do in a Stage and Region: `nonprod` (development, qa) or `production` | access level |
 | **Tailnet node** | A machine joined to the Tailscale network (the tailnet), such as a Cloud PC | tailnet machine |
+| **Dumps folder** | `<root>/dumps/`, beside the world folders: database dumps and log files for debugging. The user's own files are at its top | dumps |
+| **Log export** | Log rows Claude saved with `remote-env`, in `<root>/dumps/remote-env/`. Deleted once the issue is resolved. Not a dump, which is a database's content | log dump, logs file |
+| **Target** | One system a session can read in an environment, such as `edwire/qa/logs`. The sdlc plugin calls the same thing a *connection* (`edwire-qa-logs`). Not an Ed-Fi Connection or an IMS Connection | data source, sdlc connection |
