@@ -753,3 +753,23 @@ def test_a_claude_in_the_current_folder_is_not_started(tmp_path, monkeypatch):
 
     with pytest.raises(guard.ReviewError, match="no `claude` program"):
         guard.find_claude()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'gh issue create --title kept --body-file "{path}"',
+        "gh issue create --title kept -F={path}",
+        'git commit --allow-empty -m kept --file="{path}"',
+    ],
+)
+def test_the_path_of_a_body_file_is_not_sent_to_the_reviewer(home, repo, command):
+    body = repo / "body.md"
+    body.write_text("a plain line\n", encoding="utf-8")
+    reviewer = Reviewer()
+
+    assert guard.decide(event(command.format(path=body.as_posix()), repo), {}, home, reviewer) is None
+
+    sent = "\n".join(reviewer.calls)
+    assert "a plain line" in sent and "kept" in sent
+    assert body.as_posix() not in sent

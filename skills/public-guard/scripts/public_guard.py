@@ -178,6 +178,7 @@ class Action:
     stages: bool = False
     body_files: tuple[Path, ...] = ()
     problem: str = ""
+    body_words: tuple[str, ...] = ()  # the body file paths as the command writes them
 
 
 def resolve(base: Path, raw: str, environ: Mapping[str, str]) -> Path:
@@ -270,6 +271,17 @@ def path_text(word: str, *, powershell: bool) -> str:
     return path.replace("\\", "/") if powershell else path
 
 
+def written_words(values: Sequence[str]) -> tuple[str, ...]:
+    return tuple(value.translate(UNMASK) for value in values if value not in {"", "-"})
+
+
+def without_paths(command: str, paths: Sequence[str]) -> str:
+    """The command without its body file paths: they stay on this machine, and the files' text is reviewed."""
+    for path in paths:
+        command = re.sub(rf"((?:--body-file|--file|-[A-Za-z]*F)(?:=|\s*)){re.escape(path)}", r"\1<file>", command)
+    return command
+
+
 def skip_options(words: Sequence[str], position: int) -> int:
     """The position of the next word of a `gh` command that is not an option or an option's value."""
     while position < len(words) and words[position].startswith("-"):
@@ -343,7 +355,8 @@ class Walk:
             spelled = ["-F" if COMMIT_FILE_CLUSTER.fullmatch(word) else word for word in words[index + 1 :]]
             files, problem = self.body_paths(option_values(spelled, "--file", "-F"), words, where)
             everything = self.stages or commit_stages_everything(tokens[index + 1 :])
-            self.actions.append(Action("commit", where, everything, files, problem))
+            paths = written_words(option_values(spelled, "--file", "-F"))
+            self.actions.append(Action("commit", where, everything, files, problem, paths))
         elif subcommand == "push":
             self.actions.append(Action("push", where))
         return subcommand in GIT_KEEPS_FILES
@@ -362,7 +375,8 @@ class Walk:
             problem = UNREADABLE_VALUE
         elif any(is_filled_at_run_time(value, powershell=self.powershell) for value in written):
             problem = "the title or body is filled in at run time; write it literally or pass it with --body-file"
-        self.actions.append(Action("text", self.directory, body_files=files, problem=problem))
+        paths = written_words(body_files)
+        self.actions.append(Action("text", self.directory, body_files=files, problem=problem, body_words=paths))
         return True
 
     def other_shell(self, tool: str, tokens: Sequence[str]) -> None:
@@ -531,13 +545,14 @@ def gather(actions: Sequence[Action], command: str) -> tuple[list[Line], list[st
     for action in actions:
         if action.problem:
             raise UnreadableCommandError(action.problem)
+        published = without_paths(command, action.body_words)
         if action.kind == "push":
             found, names = gather_push(action)
         elif action.kind == "commit":
             found, names = gather_commit(action)
-            found.extend(text_lines("command", command))
+            found.extend(text_lines("command", published))
         else:
-            found, names = [*text_lines("command", command), *body_lines(action)], []
+            found, names = [*text_lines("command", published), *body_lines(action)], []
         lines.extend(found)
         files.extend(names)
     return lines, files
