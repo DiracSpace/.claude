@@ -211,6 +211,64 @@ def test_missing_tools(tmp_path):
     assert setup_check.check_tools(which).detail == "not on PATH: gh"
 
 
+def without_claude_sync(tool: str) -> str | None:
+    return None if tool == "claude-sync" else f"/bin/{tool}"
+
+
+def with_claude_sync(tool: str) -> str | None:
+    return f"/bin/{tool}"
+
+
+def test_claude_sync_only_warns_without_the_command_and_the_lock(tmp_path):
+    check = setup_check.check_claude_sync(tmp_path, which=without_claude_sync)
+
+    assert check.status == "warn"
+    assert "https://github.com/DiracSpace/ClaudeSync" in check.detail
+    assert check.fix.startswith("install ")
+    assert check.fix.endswith("claude-sync update")
+
+
+@pytest.mark.parametrize("mirrored", [True, False])
+def test_claude_sync_only_warns_without_the_command_whatever_the_lock_lists(tmp_path, mirrored):
+    lock = {"repositories": {"owner": {"mirror": "external/Owner/.claude", "files": {"agents/a.md": "sha"}}}}
+    (tmp_path / "claude-sync.lock.json").write_text(json.dumps(lock), encoding="utf-8")
+    if mirrored:
+        (tmp_path / "external" / "Owner" / ".claude" / "agents").mkdir(parents=True)
+        (tmp_path / "external" / "Owner" / ".claude" / "agents" / "a.md").write_text("", encoding="utf-8")
+
+    check = setup_check.check_claude_sync(tmp_path, which=without_claude_sync)
+
+    assert check.status == "warn"
+    assert "https://github.com/DiracSpace/ClaudeSync" in check.detail
+    assert check.fix.startswith("install ")
+    assert ("owner: agents/a.md" in check.detail) is not mirrored
+
+
+def test_claude_sync_only_warns_before_the_first_update(tmp_path):
+    check = setup_check.check_claude_sync(tmp_path, which=with_claude_sync)
+
+    assert check.status == "warn"
+    assert "expected until the first claude-sync update" in check.detail
+    assert "https://github.com/DiracSpace/ClaudeSync" in check.detail
+    assert check.fix == "claude-sync update"
+
+
+def test_claude_sync_needs_a_lock_it_can_read(tmp_path):
+    (tmp_path / "claude-sync.lock.json").write_text("{", encoding="utf-8")
+
+    assert setup_check.check_claude_sync(tmp_path, which=with_claude_sync).status == "needed"
+
+
+@pytest.mark.parametrize(
+    "text", ["[]", '{"repositories": []}', '{"repositories": {"o": null}}', '{"repositories": {"o": {"files": 5}}}']
+)
+@pytest.mark.parametrize(("which", "status"), [(with_claude_sync, "needed"), (without_claude_sync, "warn")])
+def test_claude_sync_treats_a_lock_of_the_wrong_shape_as_unreadable(tmp_path, text, which, status):
+    (tmp_path / "claude-sync.lock.json").write_text(text, encoding="utf-8")
+
+    assert setup_check.check_claude_sync(tmp_path, which=which).status == status
+
+
 def test_claude_sync_reports_files_that_are_not_active(tmp_path):
     mirror = tmp_path / "external" / "Owner" / ".claude"
     (mirror / "rules").mkdir(parents=True)
@@ -218,13 +276,13 @@ def test_claude_sync_reports_files_that_are_not_active(tmp_path):
     lock = {"repositories": {"owner": {"mirror": "external/Owner/.claude", "files": {"rules/a.md": "sha"}}}}
     (tmp_path / "claude-sync.lock.json").write_text(json.dumps(lock), encoding="utf-8")
 
-    missing = setup_check.check_claude_sync(tmp_path)
+    missing = setup_check.check_claude_sync(tmp_path, which=with_claude_sync)
     (tmp_path / "rules" / "external" / "owner").mkdir(parents=True)
     (tmp_path / "rules" / "external" / "owner" / "a.md").write_text("", encoding="utf-8")
 
     assert missing.status == "needed"
     assert "rules/external/owner/a.md" in missing.detail
-    assert setup_check.check_claude_sync(tmp_path).status == "ready"
+    assert setup_check.check_claude_sync(tmp_path, which=with_claude_sync).status == "ready"
 
 
 def test_check_prints_every_area_as_json(tmp_path):
