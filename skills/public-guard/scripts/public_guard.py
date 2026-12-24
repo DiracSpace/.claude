@@ -120,6 +120,10 @@ SHELL_KEYWORDS = {"if", "then", "else", "elif", "while", "until", "do", "!"}
 # Commands that leave a body file as it was; anything else in front of one may have written it.
 READS_ONLY = {"cat", "ls", "pwd", "echo", "true", "test", "[", "for", "done", "fi", "get-content", "get-childitem"}
 GIT_KEEPS_FILES = {"add", "stage", "status", "diff", "log", "fetch", "commit", "push"}
+# The account in `user@host:account/repo` or `scheme://host/account/repo`; a local path has none.
+REMOTE_OWNER = re.compile(r"^(?:\w+://[^/]+/|(?:[\w.-]+@)?[\w.-]{2,}:)([\w.-]+)/[^/]+/?$")
+# Starts the line that tells the reviewer whose repository this is; RUBRIC.md quotes it.
+OWNER_HEADER = "Owner account of this repository:"
 UNREADABLE_VALUE = "an option has no value written after it; write the text itself, not an expression in parentheses"
 
 HUNK = re.compile(r"@@ -\d+(?:,\d+)? \+(\d+)")
@@ -637,13 +641,25 @@ def findings_from(result: Mapping[str, object]) -> list[Finding]:
     return found
 
 
-def review_lines(lines: Sequence[Line], reviewer: Reviewer) -> list[Finding]:
+def origin_owners(directories: Sequence[Path]) -> list[str]:
+    """The accounts that own the `origin` remotes. Other remotes may belong to anyone, so they do not count."""
+    owners: set[str] = set()
+    for directory in directories:
+        url = run_git(directory, "config", "--get", "remote.origin.url")
+        match = REMOTE_OWNER.match(url.strip()) if url else None
+        if match:
+            owners.add(match[1])
+    return sorted(owners)
+
+
+def review_lines(lines: Sequence[Line], reviewer: Reviewer, owners: Sequence[str]) -> list[Finding]:
     chunks = chunk_lines(lines)
     if len(chunks) > MAX_CHUNKS:
         raise ReviewError("the change is too large to review in one go; commit it in smaller pieces")
+    header = f"{OWNER_HEADER} {', '.join(owners)}\n" if owners else ""
     found: list[Finding] = []
     for chunk in chunks:
-        found.extend(findings_from(reviewer(chunk)))
+        found.extend(findings_from(reviewer(header + chunk)))
     return found
 
 
@@ -754,7 +770,7 @@ def check(actions: Sequence[Action], command: str, reviewer: Reviewer) -> tuple[
     lines, files = gather(actions, command)
     found = scan_formats(lines, files)
     if not found and lines:
-        found = review_lines(lines, reviewer)
+        found = review_lines(lines, reviewer, origin_owners([action.directory for action in actions]))
     return found, len(lines)
 
 

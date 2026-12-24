@@ -21,6 +21,7 @@ Lean towards blocking when one line joins a named product with where or how the 
 - High-level overview text and diagrams in the sanitized public docs (`docs/<world>/architecture/`) that use only role words and component kinds (Proxy, Backend API, Website, Relay, `login`, `deploy`). The owner reviewed that level and accepts it. Anything more detailed than that still blocks: product names, hosts, ports, versions, how access works.
 - The names of the owner's own products, a library or tool used as a code dependency, or an environment variable name.
 - A fixture whose values are plainly invented.
+- The owner's own repositories. When the first line of the input reads `Owner account of this repository: <account>`, naming a repository under that account, its URL, the tool built from it, and that tool's command, manifest and lock file passes, as does saying that this repository uses them. Only that first line, which has no `location:` prefix, counts. This covers the repository and its tool only: a host, port, version, secret, access path or host state on the same line still blocks, and a repository under any other account is judged as before.
 
 A fixture that looks like a real value (a plausible internal host name, a real-looking version tied to a product) is a block.
 
