@@ -275,12 +275,20 @@ def check_install_gate(settings: Mapping) -> Check:
 
 
 def check_public_guard(settings: Mapping) -> Check:
-    if any("public_guard.py" in command for command in hook_commands(settings).get("PreToolUse", [])):
+    hooks = settings.get("hooks", {})
+    groups = hooks.get("PreToolUse", []) if isinstance(hooks, dict) else []
+    matchers = [
+        str(group.get("matcher", ""))
+        for group in groups
+        if any("public_guard.py" in str(hook.get("command", "")) for hook in group.get("hooks", []))
+    ]
+    # An empty matcher and `*` cover every tool.
+    if any(matcher in {"", "*"} or "PowerShell" in matcher for matcher in matchers):
         return Check("public-guard", "ready", "public_guard.py runs before commits, pushes and pull request text")
     return Check(
         "public-guard",
         "needed",
-        "the public repository guard is not registered",
+        "the guard does not watch PowerShell" if matchers else "the public repository guard is not registered",
         "uv run --script ~/.claude/skills/public-guard/scripts/public_guard.py register",
     )
 

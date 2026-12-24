@@ -631,3 +631,9 @@ def test_the_gate_asks_the_feeds_of_the_lockfiles_project_not_the_working_folder
     verdict = install_gate.Checker(Store(tmp_path / "home"), opener, no_sleep, NOW).failing_verdict(lockfile)
 
     assert verdict is None
+
+
+def test_a_command_after_a_powershell_here_string_is_still_classified(tmp_path):
+    command = "$text = @'\nplain\n'@; pnpm install --frozen-lockfile"
+
+    assert actions(command, tmp_path, powershell=True) == [LOCKFILE]

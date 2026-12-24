@@ -4,7 +4,7 @@
 # ///
 """Claude Code hook that keeps what would become public free of how the user's worlds are built.
 
-Registered as a PreToolUse hook on the Bash tool. It does nothing unless the command commits, pushes or
+Registered as a PreToolUse hook on the Bash and PowerShell tools. It does nothing unless the command commits, pushes or
 posts pull request or issue text, and the repository is `~/.claude` (or one of its worktrees).
 
 For such a command it collects what would become public (the staged or changed lines, the commits about to be
@@ -23,19 +23,39 @@ on the commits not yet pushed) and `register` (adds the hook to the user's setti
 """
 
 import argparse
+import io
 import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from itertools import takewhile
 from pathlib import Path
 from typing import TextIO
 
+# The shell reader is shared with the package install gate.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "safe-install" / "scripts"))
+
+from shell_command import (  # noqa: E402
+    ASSIGNMENT,
+    CHANGE_DIRECTORY,
+    MASK,
+    SHELL_COMMAND_FLAGS,
+    SHELLS,
+    UNMASK,
+    WRAPPERS,
+    executable,
+    mask_literals,
+)
+
 REVIEWER_ENV = "PUBLIC_GUARD_REVIEWER"
+SHELL_TOOLS = {"Bash", "PowerShell"}
+HOOK_MATCHER = "Bash|PowerShell"
 RUBRIC_PATH = Path(__file__).resolve().parent.parent / "RUBRIC.md"
 REVIEW_MODEL = "haiku"
 REVIEW_TIMEOUT_SECONDS = 90
@@ -46,6 +66,10 @@ MAX_CHUNKS = 5
 MAX_LINE_CHARS = 500
 MAX_UNTRACKED_BYTES = 200_000
 MAX_PUSH_COMMITS = 50
+VARIABLE = re.compile(r"\$(?:env:(\w+)|\{(\w+)\}|(\w+))", re.IGNORECASE)
+GIT_BASH_DRIVE = re.compile(r"^/([a-zA-Z])/")
+# The program an npm `.cmd` shim starts, relative to the shim's folder.
+SHIM_TARGET = re.compile(r'"%(?:~dp0|dp0%)\\?([^"%]*claude\.exe)"', re.IGNORECASE)
 REVIEW_SCHEMA = {
     "type": "object",
     "properties": {
@@ -67,13 +91,36 @@ REVIEW_SCHEMA = {
     "required": ["verdict", "findings"],
 }
 
-SEGMENT_SPLIT = re.compile(r"&&|\|\||[;|\n&]|\$\(|`|[()]")
-ASSIGNMENT = re.compile(r"\w+=\S*")
-WRAPPERS = {"sudo", "env", "command", "time", "nohup", "exec", "nice"}
+# A quoted string, a substitution, an escape or a run of plain characters; together they make up a word.
+WORD_PARTS = (
+    r"""\$\{\w+\}|\$\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|"(?:ESC.|[^"ESC])*"|'[^']*'|ESC."""
+    r"""|[^\s;|&(){}"'`ESC]"""
+)
+SEPARATORS = r"(?P<end>&&|\|\||[;|\n&(){}])"
+POSIX_WORDS = re.compile(f"(?P<word>(?:{WORD_PARTS.replace('ESC', chr(92) * 2)}|`[^`]*`)+)|{SEPARATORS}")
+POWERSHELL_WORDS = re.compile(f"(?P<word>(?:{WORD_PARTS.replace('ESC', '`')})+)|{SEPARATORS}")
+SUBSTITUTION = re.compile(r"\$\((.*)\)|`([^`]*)`", re.DOTALL)
+QUOTED = re.compile(r"""\"([^"]*)"|'([^']*)'""")
+# The text of `"$(cat <<'EOF' ... )"` is written in the command, so the hook has read it.
+HEREDOC_TEXT = re.compile(r"""\"?\$\(\s*cat\s+<<-?[ \t]*(?:'\w+'|"\w+"|\\\w+)\s*\)\"?""")
+HERE_STRING = re.compile(r"""@(['"])[ \t]*\n(.*?)\n\1@""", re.DOTALL)
+LIVE_DOLLAR = re.compile(r"(?<!`)\$")
+COMMIT_FILE_CLUSTER = re.compile(r"-[A-Za-z]+F")
+# Stands for a `$` the shell takes literally, while variables are expanded.
+LITERAL_DOLLAR = "\ue100"
 GIT_VALUE_OPTIONS = {"-c", "--git-dir", "--work-tree", "--namespace"}
 POSTING = {"pr": {"create", "edit", "comment", "review"}, "issue": {"create", "edit", "comment"}}
-BODY_FILE_OPTIONS = {"--body-file", "-F"}
+# A here-document whose quoted delimiter keeps the shell from changing its text.
+LITERAL_HEREDOC = re.compile(r"""<<-?[ \t]*(?:'\w+'|"\w+"|\\\w+)""")
 SHORT_FLAGS = re.compile(r"-[A-Za-z]+")
+POSIX_COMMAND_FLAG = re.compile(r"-[a-z]*c")
+PUSH_DIRECTORY = {"pushd", "push-location"}
+POP_DIRECTORY = {"popd", "pop-location"}
+SHELL_KEYWORDS = {"if", "then", "else", "elif", "while", "until", "do", "!"}
+# Commands that leave a body file as it was; anything else in front of one may have written it.
+READS_ONLY = {"cat", "ls", "pwd", "echo", "true", "test", "[", "for", "done", "fi", "get-content", "get-childitem"}
+GIT_KEEPS_FILES = {"add", "stage", "status", "diff", "log", "fetch", "commit", "push"}
+UNREADABLE_VALUE = "an option has no value written after it; write the text itself, not an expression in parentheses"
 
 HUNK = re.compile(r"@@ -\d+(?:,\d+)? \+(\d+)")
 SENSITIVE_FILE = re.compile(
@@ -108,6 +155,10 @@ class ReviewError(Exception):
     """The model review could not produce a usable verdict."""
 
 
+class UnreadableCommandError(ReviewError):
+    """What the command would publish cannot be read. The author of the command can fix it."""
+
+
 @dataclass(frozen=True)
 class Finding:
     file: str
@@ -126,18 +177,53 @@ class Action:
     directory: Path
     stages: bool = False
     body_files: tuple[Path, ...] = ()
+    problem: str = ""
+    body_words: tuple[str, ...] = ()  # the body file paths as the command writes them
 
 
-def resolve(base: Path, raw: str) -> Path:
-    path = Path(os.path.expanduser(raw))
+def resolve(base: Path, raw: str, environ: Mapping[str, str]) -> Path:
+    """The path the shell would open. An unknown variable is an error, never a literal folder name."""
+    # Windows names variables without regard to case.
+    fold = str.upper if os.name == "nt" else str
+    known = {fold(name): value for name, value in environ.items()}
+    expanded = VARIABLE.sub(lambda match: known.get(fold(match[1] or match[2] or match[3]), match[0]), raw)
+    if "$" in expanded:
+        raise UnreadableCommandError(f"the path {raw} holds a variable this hook cannot see; pass a literal path")
+    if os.name == "nt":
+        expanded = GIT_BASH_DRIVE.sub(r"\1:/", expanded)
+    path = Path(os.path.expanduser(expanded.replace(LITERAL_DOLLAR, "$")))
     return Path(os.path.normpath(path if path.is_absolute() else base / path))
 
 
-def words(segment: str) -> list[str]:
+def shell_commands(text: str, *, powershell: bool) -> Iterator[list[str]]:
+    """The words of each command in a line whose literals are masked, with their quotes left on.
+
+    A substitution stays part of its word, and the commands inside it are given as commands of their own.
+    """
+    words: list[str] = []
+    for match in (POWERSHELL_WORDS if powershell else POSIX_WORDS).finditer(text):
+        word = match["word"]
+        if word is None:
+            if words:
+                yield words
+            words = []
+            continue
+        words.append(word)
+        for inner in SUBSTITUTION.finditer("" if word.startswith("'") else word):
+            yield from shell_commands(inner[1] or inner[2] or "", powershell=powershell)
+    if words:
+        yield words
+
+
+def unquote(word: str, *, powershell: bool) -> str:
+    """The value the shell would pass on for a masked word."""
+    text = word.translate(UNMASK)
+    if powershell:
+        return QUOTED.sub(lambda match: match[1] if match[1] is not None else match[2], text)
     try:
-        return shlex.split(segment)
+        return "".join(shlex.split(text))
     except ValueError:
-        return segment.split()
+        return text
 
 
 def commit_stages_everything(arguments: Sequence[str]) -> bool:
@@ -147,44 +233,202 @@ def commit_stages_everything(arguments: Sequence[str]) -> bool:
     )
 
 
-def classify(command: str, cwd: Path) -> list[Action]:
+def option_values(words: Sequence[str], long: str, short: str) -> list[str]:
+    """Every value given to an option, in each spelling: `--x v`, `--x=v`, `-x v`, `-xv` and `-x=v`.
+
+    An option the line ends after has an empty value: what follows it is not a word the hook can read.
+    """
+    values: list[str] = []
+    for position, word in enumerate(words):
+        if word in (long, short):
+            values.append(words[position + 1] if position + 1 < len(words) else "")
+        elif word.startswith(f"{long}="):
+            values.append(word.removeprefix(f"{long}="))
+        elif word.startswith(short):
+            values.append(word.removeprefix(short).removeprefix("="))
+    return values
+
+
+def is_filled_at_run_time(value: str, *, powershell: bool) -> bool:
+    """Whether the shell puts text into a masked word that is not written in the command."""
+    if HEREDOC_TEXT.fullmatch(value.translate(UNMASK)):
+        return False
+    if powershell:
+        return "$" in value or value.startswith("@")
+    return "$" in value or "`" in value
+
+
+def stand_in_for_here_string(match: re.Match[str]) -> str:
+    """A PowerShell here-string as one word. The command still holds its text, so only expansion matters."""
+    expands = match[1] == '"' and LIVE_DOLLAR.search(match[2])
+    return '"$filled"' if expands else "'here-string'"
+
+
+def path_text(word: str, *, powershell: bool) -> str:
+    """A masked word as a path, keeping a quoted or escaped `$` from being read as a variable."""
+    path = unquote(word.replace(MASK["$"], LITERAL_DOLLAR), powershell=powershell)
+    # PowerShell takes a backslash as a folder separator on every system.
+    return path.replace("\\", "/") if powershell else path
+
+
+def written_words(values: Sequence[str]) -> tuple[str, ...]:
+    return tuple(value.translate(UNMASK) for value in values if value not in {"", "-"})
+
+
+def without_paths(command: str, paths: Sequence[str]) -> str:
+    """The command without its body file paths: they stay on this machine, and the files' text is reviewed."""
+    for path in paths:
+        command = re.sub(rf"((?:--body-file|--file|-[A-Za-z]*F)(?:=|\s*)){re.escape(path)}", r"\1<file>", command)
+    return command
+
+
+def skip_options(words: Sequence[str], position: int) -> int:
+    """The position of the next word of a `gh` command that is not an option or an option's value."""
+    while position < len(words) and words[position].startswith("-"):
+        position += 2 if words[position] in {"-R", "--repo"} else 1
+    return position
+
+
+@dataclass
+class Walk:
+    """What is known while the commands of one line are read in order."""
+
+    directory: Path
+    environ: Mapping[str, str]
+    powershell: bool
+    pushed: list[Path] = field(default_factory=list)
+    stages: bool = False
+    may_change_files: bool = False
+    actions: list[Action] = field(default_factory=list)
+
+    def target(self, base: Path, word: str) -> Path:
+        """The folder a word names, or `base` when it cannot be worked out: the guard keeps watching that one."""
+        try:
+            return resolve(base, path_text(word, powershell=self.powershell), self.environ)
+        except UnreadableCommandError:
+            return base
+
+    def body_paths(self, values: Sequence[str], arguments: Sequence[str], base: Path) -> tuple[tuple[Path, ...], str]:
+        """The files the text is read from, and why the text cannot be read, if it cannot."""
+        paths: list[Path] = []
+        problem = ""
+        for value in values:
+            text = path_text(value, powershell=self.powershell)
+            if not text:
+                problem = UNREADABLE_VALUE
+            elif text == "-":
+                if not LITERAL_HEREDOC.search(" ".join(arguments).translate(UNMASK)):
+                    problem = "the text comes from standard input; use a quoted here-document or a file path"
+            else:
+                try:
+                    paths.append(resolve(base, text, self.environ))
+                except UnreadableCommandError as error:
+                    problem = str(error)
+        if paths and self.may_change_files:
+            problem = "the command may change the file before it is read; write it in a separate command first"
+        return tuple(paths), problem
+
+    def change_directory(self, tool: str, words: Sequence[str]) -> None:
+        if tool in POP_DIRECTORY:
+            self.directory = self.pushed.pop() if self.pushed else self.directory
+            return
+        if tool in PUSH_DIRECTORY:
+            self.pushed.append(self.directory)
+        targets = [word for word in words[1:] if not word.startswith("-")]
+        if targets:
+            self.directory = self.target(self.directory, targets[0])
+
+    def git(self, words: Sequence[str], tokens: Sequence[str]) -> bool:
+        """Note what a `git` command publishes. Return whether it leaves the files as they are."""
+        where = self.directory
+        index = 1
+        while index < len(tokens) and tokens[index].startswith("-"):
+            if tokens[index] == "-C" and index + 1 < len(tokens):
+                where = self.target(where, words[index + 1])
+                index += 2
+            else:
+                index += 2 if tokens[index] in GIT_VALUE_OPTIONS else 1
+        subcommand = tokens[index] if index < len(tokens) else ""
+        if subcommand in {"add", "stage"}:
+            self.stages = True
+        elif subcommand == "commit":
+            spelled = ["-F" if COMMIT_FILE_CLUSTER.fullmatch(word) else word for word in words[index + 1 :]]
+            files, problem = self.body_paths(option_values(spelled, "--file", "-F"), words, where)
+            everything = self.stages or commit_stages_everything(tokens[index + 1 :])
+            paths = written_words(option_values(spelled, "--file", "-F"))
+            self.actions.append(Action("commit", where, everything, files, problem, paths))
+        elif subcommand == "push":
+            self.actions.append(Action("push", where))
+        return subcommand in GIT_KEEPS_FILES
+
+    def gh(self, words: Sequence[str], tokens: Sequence[str]) -> bool:
+        """Note what a `gh` command posts. Return whether it is one that posts."""
+        noun = skip_options(tokens, 1)
+        verb = skip_options(tokens, noun + 1)
+        if verb >= len(tokens) or tokens[verb] not in POSTING.get(tokens[noun], set()):
+            return False
+        arguments = words[noun + 1 :]
+        body_files = option_values(arguments, "--body-file", "-F")
+        written = option_values(arguments, "--title", "-t") + option_values(arguments, "--body", "-b")
+        files, problem = self.body_paths(body_files, arguments, self.directory)
+        if "" in written:
+            problem = UNREADABLE_VALUE
+        elif any(is_filled_at_run_time(value, powershell=self.powershell) for value in written):
+            problem = "the title or body is filled in at run time; write it literally or pass it with --body-file"
+        paths = written_words(body_files)
+        self.actions.append(Action("text", self.directory, body_files=files, problem=problem, body_words=paths))
+        return True
+
+    def other_shell(self, tool: str, tokens: Sequence[str]) -> None:
+        """Read the command line handed to another shell, as in `bash -c "..."`."""
+        for position, token in enumerate(tokens[1:-1], start=1):
+            if token.lower() in SHELL_COMMAND_FLAGS or POSIX_COMMAND_FLAG.fullmatch(token):
+                takes_the_rest = tool in {"cmd", "pwsh", "powershell"}
+                inner = " ".join(tokens[position + 1 :]) if takes_the_rest else tokens[position + 1]
+                powershell = tool in {"pwsh", "powershell"}
+                self.actions.extend(classify(inner, self.directory, self.environ, powershell=powershell))
+                return
+
+    def read(self, words: list[str]) -> None:
+        assigned = False
+        while words and (words[0].lower() in WRAPPERS | SHELL_KEYWORDS or ASSIGNMENT.match(words[0])):
+            assigned = assigned or bool(ASSIGNMENT.match(words[0]))
+            words = words[1:]
+        words = list(takewhile(lambda word: not word.startswith("#"), words))
+        if not words:
+            # An assignment on its own changes what a later path means.
+            self.may_change_files = self.may_change_files or assigned
+            return
+        tokens = [unquote(word, powershell=self.powershell) for word in words]
+        tool = executable(tokens[0])
+        keeps_files = tool in READS_ONLY
+        if tool in CHANGE_DIRECTORY | PUSH_DIRECTORY | POP_DIRECTORY:
+            self.change_directory(tool, words)
+            keeps_files = True
+        elif tool == "git":
+            keeps_files = self.git(words, tokens)
+        elif tool == "gh":
+            keeps_files = self.gh(words, tokens)
+        elif tool in SHELLS:
+            self.other_shell(tool, tokens)
+        redirects = any(
+            ">" in word and not word.startswith(('"', "'")) and not word.endswith("/dev/null") for word in words
+        )
+        self.may_change_files = self.may_change_files or redirects or not keeps_files
+
+
+def classify(
+    command: str, cwd: Path, environ: Mapping[str, str] = os.environ, *, powershell: bool = False
+) -> list[Action]:
     """The publishing actions in a shell command line, each with the directory it runs in."""
-    actions: list[Action] = []
-    directory = cwd
-    stages = False
-    for segment in SEGMENT_SPLIT.split(command):
-        tokens = words(segment.strip())
-        while tokens and (tokens[0] in WRAPPERS or ASSIGNMENT.fullmatch(tokens[0])):
-            tokens = tokens[1:]
-        if not tokens:
-            continue
-        if tokens[0] == "cd" and len(tokens) > 1:
-            directory = resolve(directory, tokens[1])
-        elif tokens[0] == "git":
-            where = directory
-            index = 1
-            while index < len(tokens) and tokens[index].startswith("-"):
-                if tokens[index] == "-C" and index + 1 < len(tokens):
-                    where = resolve(where, tokens[index + 1])
-                    index += 2
-                else:
-                    index += 2 if tokens[index] in GIT_VALUE_OPTIONS else 1
-            subcommand = tokens[index] if index < len(tokens) else ""
-            rest = tokens[index + 1 :]
-            if subcommand in {"add", "stage"}:
-                stages = True
-            elif subcommand == "commit":
-                actions.append(Action("commit", where, stages or commit_stages_everything(rest)))
-            elif subcommand == "push":
-                actions.append(Action("push", where))
-        elif tokens[0] == "gh" and len(tokens) > 2 and tokens[2] in POSTING.get(tokens[1], set()):
-            body_files = tuple(
-                resolve(directory, tokens[position + 1])
-                for position, token in enumerate(tokens[:-1])
-                if token in BODY_FILE_OPTIONS
-            )
-            actions.append(Action("text", directory, body_files=body_files))
-    return actions
+    continuation = "`" if powershell else "\\"
+    joined = command.replace("\r\n", "\n").replace(f"{continuation}\n", " ")
+    if powershell:
+        joined = HERE_STRING.sub(stand_in_for_here_string, joined)
+    walk = Walk(cwd, environ, powershell)
+    for words in shell_commands(mask_literals(joined, powershell=powershell), powershell=powershell):
+        walk.read(words)
+    return walk.actions
 
 
 def run_git(directory: Path, *arguments: str) -> str | None:
@@ -192,7 +436,8 @@ def run_git(directory: Path, *arguments: str) -> str | None:
         done = subprocess.run(
             ["git", "-C", str(directory), *arguments],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=GIT_TIMEOUT_SECONDS,
             check=False,
         )
@@ -241,6 +486,8 @@ def text_lines(label: str, text: str) -> list[Line]:
 
 def read_text_file(path: Path) -> str | None:
     """The text of a file, or None for a binary one. A file that cannot be read or is too big is an error."""
+    if not path.exists():
+        raise UnreadableCommandError(f"{path} does not exist; give the path of the file as it is now")
     try:
         if path.stat().st_size > MAX_UNTRACKED_BYTES:
             raise ReviewError(f"{path.name} is too large to review; commit it separately by hand after checking it")
@@ -262,7 +509,18 @@ def gather_commit(action: Action) -> tuple[list[Line], list[str]]:
             content = read_text_file(action.directory / name)
             if content is not None:
                 lines.extend(text_lines(name, content))
+    lines.extend(body_lines(action))
     return lines, files
+
+
+def body_lines(action: Action) -> list[Line]:
+    """The text of the files a command publishes from."""
+    return [
+        line
+        for body_file in action.body_files
+        if (content := read_text_file(body_file)) is not None
+        for line in text_lines(body_file.name, content)
+    ]
 
 
 def gather_push(action: Action) -> tuple[list[Line], list[str]]:
@@ -285,17 +543,16 @@ def gather(actions: Sequence[Action], command: str) -> tuple[list[Line], list[st
     lines: list[Line] = []
     files: list[str] = []
     for action in actions:
+        if action.problem:
+            raise UnreadableCommandError(action.problem)
+        published = without_paths(command, action.body_words)
         if action.kind == "push":
             found, names = gather_push(action)
         elif action.kind == "commit":
             found, names = gather_commit(action)
-            found.extend(text_lines("command", command))
+            found.extend(text_lines("command", published))
         else:
-            found, names = text_lines("command", command), []
-            for body_file in action.body_files:
-                content = read_text_file(body_file)
-                if content is not None:
-                    found.extend(text_lines(body_file.name, content))
+            found, names = [*text_lines("command", published), *body_lines(action)], []
         lines.extend(found)
         files.extend(names)
     return lines, files
@@ -390,6 +647,30 @@ def review_lines(lines: Sequence[Line], reviewer: Reviewer) -> list[Finding]:
     return found
 
 
+def reviewer_unavailable(why: str) -> ReviewError:
+    return ReviewError(
+        f"the reviewer did not run: {why}. Check by hand in your own terminal: "
+        f'uv run --script "{Path(__file__).resolve().as_posix()}" scan'
+    )
+
+
+def find_claude() -> str:
+    """The program to start. A `.cmd` shim is not it: cmd.exe would mangle a multi-line argument."""
+    # Windows otherwise looks in the current folder first, where a project could plant its own `claude`.
+    os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")
+    found = shutil.which("claude")
+    if found is None:
+        searched = os.environ.get("PATH", "")
+        raise reviewer_unavailable(f"no `claude` program in this hook's PATH ({searched})")
+    shim = Path(found)
+    if shim.suffix.lower() not in {".cmd", ".bat"}:
+        return found
+    target = SHIM_TARGET.search(shim.read_text(encoding="utf-8", errors="replace"))
+    if target is None:
+        raise reviewer_unavailable(f"the shim {shim} does not name a claude.exe")
+    return str(shim.parent / target.group(1))
+
+
 def claude_reviewer(rubric_path: Path) -> Reviewer:
     """A reviewer backed by a fresh headless model run: no tools, no settings from the project, no conversation."""
 
@@ -399,7 +680,7 @@ def claude_reviewer(rubric_path: Path) -> Reviewer:
         except OSError as error:
             raise ReviewError(f"the review rubric could not be read: {error}") from error
         return [
-            "claude",
+            find_claude(),
             "-p",
             "--model",
             REVIEW_MODEL,
@@ -419,19 +700,21 @@ def claude_reviewer(rubric_path: Path) -> Reviewer:
 
     def review(text: str) -> Mapping[str, object]:
         with tempfile.TemporaryDirectory() as workdir:
+            arguments = command()
             try:
                 done = subprocess.run(
-                    command(),
+                    arguments,
                     input=f"Review these added lines:\n{text}",
                     capture_output=True,
-                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
                     timeout=REVIEW_TIMEOUT_SECONDS,
                     cwd=workdir,
                     env={**os.environ, REVIEWER_ENV: "1"},
                     check=False,
                 )
             except (OSError, subprocess.TimeoutExpired) as error:
-                raise ReviewError(f"the reviewer did not run: {error}") from error
+                raise reviewer_unavailable(f"{arguments[0]}: {error}") from error
         if done.returncode != 0:
             raise ReviewError(f"the reviewer exited with {done.returncode}: {done.stderr.strip()[:200]}")
         try:
@@ -476,16 +759,27 @@ def check(actions: Sequence[Action], command: str, reviewer: Reviewer) -> tuple[
 
 
 def decide(event: Mapping[str, object], environ: Mapping[str, str], home: Path, reviewer: Reviewer) -> dict | None:
-    if environ.get(REVIEWER_ENV) or event.get("tool_name") != "Bash":
+    if environ.get(REVIEWER_ENV) or event.get("tool_name") not in SHELL_TOOLS:
         return None
     tool_input = event.get("tool_input")
     command = str(tool_input.get("command", "")) if isinstance(tool_input, dict) else ""
     cwd = Path(str(event.get("cwd") or "."))
-    actions = [action for action in classify(command, cwd) if is_guarded(action.directory, home)]
+    variables = {"HOME": str(home), **environ}
+    powershell = event.get("tool_name") == "PowerShell"
+    actions = [
+        action
+        for action in classify(command, cwd, variables, powershell=powershell)
+        if is_guarded(action.directory, home)
+    ]
     if not actions:
         return None
     try:
         found, _ = check(actions, command, reviewer)
+    except UnreadableCommandError as error:
+        return deny(
+            f"public-guard cannot read what this would publish: {error}. Nothing was published; fix the "
+            "command and run it again. Do not reword the text to slip past the check."
+        )
     except ReviewError as error:
         return deny(
             f"public-guard could not review this ({error}). Nothing was published. Tell the user, and do not try "
@@ -495,7 +789,7 @@ def decide(event: Mapping[str, object], environ: Mapping[str, str], home: Path, 
 
 
 def register_hook(settings_path: Path, command: str) -> bool:
-    """Add the hook to PreToolUse on Bash, replacing an earlier one. Return whether the file changed."""
+    """Add the hook to PreToolUse on both shell tools, replacing an earlier one. Return whether the file changed."""
     settings = json.loads(settings_path.read_text(encoding="utf-8")) if settings_path.exists() else {}
     if not isinstance(settings, dict):
         raise ValueError(f"{settings_path} cannot be read as a JSON object")
@@ -506,7 +800,7 @@ def register_hook(settings_path: Path, command: str) -> bool:
         if kept:
             groups.append({**group, "hooks": kept})
     groups.append(
-        {"matcher": "Bash", "hooks": [{"type": "command", "command": command, "timeout": HOOK_TIMEOUT_SECONDS}]}
+        {"matcher": HOOK_MATCHER, "hooks": [{"type": "command", "command": command, "timeout": HOOK_TIMEOUT_SECONDS}]}
     )
     updated = {**settings, "hooks": {**hooks, "PreToolUse": groups}}
     if updated == settings:
@@ -540,7 +834,8 @@ def failure_decision(event: object, home: Path, error: Exception) -> dict | None
             tool_input = event.get("tool_input")
             command = str(tool_input.get("command", "")) if isinstance(tool_input, dict) else ""
             cwd = Path(str(event.get("cwd") or "."))
-            if not any(is_guarded(action.directory, home) for action in classify(command, cwd)):
+            actions = classify(command, cwd, powershell=event.get("tool_name") == "PowerShell")
+            if not any(is_guarded(action.directory, home) for action in actions):
                 return None
     except Exception:  # noqa: BLE001 - if even this fails, nothing can be told about the command: refuse it
         pass
@@ -587,4 +882,8 @@ def main(
 
 
 if __name__ == "__main__":
+    # The hook's JSON is UTF-8 whatever the console's code page is.
+    for stream in (sys.stdin, sys.stdout):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8")
     sys.exit(main(sys.argv[1:], sys.stdin, sys.stdout))
