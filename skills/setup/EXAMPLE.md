@@ -27,6 +27,18 @@ fall back to ~/Documents. I'll run:
 OK to run it?
 > yes
 Set CLAUDE_WORKSPACE_ROOT = /home/me/Proyectos in ~/.claude/settings.json.
+
+needed  vault-clone     no /home/me/Proyectos/Personal-Vault
+
+The worlds file and the architecture notes live in the private Vault. Which SSH host should
+the repository URL use?
+> <ssh-host>
+I'll run:
+
+  git clone git@<ssh-host>:DiracSpace/Personal-Vault.git "/home/me/Proyectos/Personal-Vault"
+
+OK to run it?
+> yes
 ```
 
 ## The final report
@@ -35,7 +47,8 @@ Set CLAUDE_WORKSPACE_ROOT = /home/me/Proyectos in ~/.claude/settings.json.
 | --- | --- |
 | claude-home | ready |
 | workspace-root | fixed |
-| worlds-file | still needed: create `Personal-Vault/Workspace/worlds.env`. The folder holds `worlds.example.env` with an invisible character at the end of its name. |
+| vault-clone | fixed |
+| worlds-file | still needed: the clone did not bring `Personal-Vault/Workspace/worlds.env`. |
 | world-hooks | fixed |
 | install-gate | fixed |
 | conventions | fixed |
