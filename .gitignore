@@ -225,6 +225,7 @@ __marimo__/
 # Claude Code runtime state: this repository is ~/.claude, so only config is tracked
 /backups
 /cache
+/cc-plugin-*/
 /daemon
 /debug
 /downloads
@@ -238,6 +239,7 @@ __marimo__/
 /plans
 /plugins
 /projects
+/rm-guard/
 /session-env
 /sessions
 /shell-snapshots
