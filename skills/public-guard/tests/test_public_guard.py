@@ -773,3 +773,37 @@ def test_the_path_of_a_body_file_is_not_sent_to_the_reviewer(home, repo, command
     sent = "\n".join(reviewer.calls)
     assert "a plain line" in sent and "kept" in sent
     assert body.as_posix() not in sent
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "git@github-alias:example-owner/thing.git",
+        "https://github.com/example-owner/thing",
+        "ssh://git@github.com/example-owner/thing.git",
+    ],
+)
+def test_the_reviewer_is_told_the_owner_of_the_origin_remote(home, repo, url):
+    git(repo, "remote", "add", "origin", url)
+    stage(repo, "a.md", "text\n")
+    reviewer = Reviewer()
+
+    guard.decide(event("git commit -m x", repo), {}, home, reviewer)
+
+    assert reviewer.calls[0].splitlines()[0] == f"{guard.OWNER_HEADER} example-owner"
+
+
+@pytest.mark.parametrize("remotes", [{}, {"origin": "/srv/mirrors/thing.git"}, {"upstream": "git@h.example:a/b.git"}])
+def test_the_reviewer_is_told_no_owner_without_one_on_origin(home, repo, remotes):
+    for name, url in remotes.items():
+        git(repo, "remote", "add", name, url)
+    stage(repo, "a.md", "text\n")
+    reviewer = Reviewer()
+
+    guard.decide(event("git commit -m x", repo), {}, home, reviewer)
+
+    assert guard.OWNER_HEADER not in reviewer.calls[0]
+
+
+def test_the_rubric_explains_the_owner_header():
+    assert guard.OWNER_HEADER in guard.RUBRIC_PATH.read_text(encoding="utf-8")

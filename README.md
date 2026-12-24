@@ -152,7 +152,7 @@ Lockfiles: `pnpm-lock.yaml`, `uv.lock`, `pubspec.lock`, `packages.lock.json`, `o
 
 ## Public guard
 
-This repository is public. `skills/public-guard/` is a PreToolUse hook on the Bash and PowerShell tools that reviews what a commit, push, issue or pull request text would publish from this repository or its worktrees, and denies anything that shows how the worlds are built. It also denies a command whose text it cannot read; `skills/public-guard/SKILL.md` lists those shapes and what to do instead.
+This repository is public. `skills/public-guard/` is a PreToolUse hook on the Bash and PowerShell tools that reviews what a commit, push, issue or pull request text would publish from this repository or its worktrees, and denies anything that shows how the worlds are built. Repositories under the account that owns `origin`, and the tools built from them, may be named. It also denies a command whose text it cannot read; `skills/public-guard/SKILL.md` lists those shapes and what to do instead.
 
 Register it once per machine, and run the same check by hand with `scan` (add `--push` for the commits not yet pushed):
 
