@@ -432,7 +432,8 @@ def check_clones(root: Path | None) -> Check:
     if root is None:
         return Check("clones", "needed", "unknown until the workspace root is set")
     vault: Path = root / "Personal-Vault"
-    repositories: list[Path] = world_repositories(root) + ([vault] if is_vault_clone(vault) else [])
+    vault_found: bool = is_vault_clone(vault)
+    repositories: list[Path] = world_repositories(root) + ([vault] if vault_found else [])
     unset: list[str] = [
         path.relative_to(root).as_posix()
         for path in repositories
@@ -445,7 +446,9 @@ def check_clones(root: Path | None) -> Check:
             f"no claude.world in {len(unset)} clone(s): {', '.join(unset)}",
             "scripts/clone-workspace.sh (backfills every listed clone) or /repo-world in each",
         )
-    return Check("clones", "ready", "the Vault and every clone under the world folders have claude.world")
+    counted: str = "the Vault and every clone" if vault_found else "every clone"
+    verb: str = "have" if vault_found else "has"
+    return Check("clones", "ready", f"{counted} under the world folders {verb} claude.world")
 
 
 def check_remote_env(system: str | None = None, which=shutil.which, runner=subprocess.run) -> Check:

@@ -325,6 +325,18 @@ def test_a_vault_clone_without_a_world_is_listed(tmp_path):
     assert setup_check.check_clones(tmp_path).status == "ready"
 
 
+def test_clones_only_mention_the_vault_when_it_is_there(tmp_path):
+    without_vault = setup_check.check_clones(tmp_path)
+    vault, _ = make_vault_clone(tmp_path)
+    subprocess.run(["git", "-C", str(vault), "config", "--local", "claude.world", "vault"], check=True)
+
+    assert without_vault.detail == "every clone under the world folders has claude.world"
+    assert (
+        setup_check.check_clones(tmp_path).detail
+        == "the Vault and every clone under the world folders have claude.world"
+    )
+
+
 def test_a_folder_that_is_not_the_vault_is_not_counted_as_a_clone(tmp_path):
     make_repository(tmp_path / "Personal-Vault", "git@github.com:someone/else.git")
 
