@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -159,6 +160,140 @@ def test_public_guard_check_needs_the_hook_in_pre_tool_use():
     assert setup_check.check_public_guard({}).status == "needed"
 
 
+@pytest.mark.parametrize("script", ["clone-workspace.sh", "clone-workspace.ps1"])
+def test_a_missing_vault_is_cloned_from_an_ssh_host_the_developer_picks(tmp_path, script):
+    source = (Path(__file__).resolve().parents[3] / "scripts" / script).read_text(encoding="utf-8")
+    found = re.search(r"^\$?(?:VAULT_URL|VaultUrl)\s*=\s*'[^':]+:([^']+)'", source, re.MULTILINE)
+    assert found
+    repository = found.group(1)
+
+    check = setup_check.check_vault_clone(tmp_path)
+
+    assert check.status == "needed"
+    assert check.fix == f'git clone git@<ssh-host>:{repository} "{tmp_path / "Personal-Vault"}"'
+
+
+@pytest.mark.parametrize("root", [None, Path("absent")])
+def test_the_vault_clone_is_unknown_without_a_root_folder(tmp_path, root):
+    check = setup_check.check_vault_clone(tmp_path / root if root else None)
+
+    assert check.status == "needed"
+    assert check.detail == "unknown until the workspace root is set"
+    assert check.fix == ""
+
+
+def commit(repository: Path, message: str) -> None:
+    identity = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+    command = ["git", "-C", str(repository), *identity, "commit", "--quiet", "--allow-empty", "-m", message]
+    subprocess.run(command, check=True)
+
+
+def make_vault_clone(root: Path) -> tuple[Path, Path]:
+    """A Vault clone under the root, with the local repository that stands in for its upstream."""
+    upstream = make_repository(root / "upstream")
+    commit(upstream, "first")
+    vault = root / "Personal-Vault"
+    subprocess.run(["git", "clone", "--quiet", str(upstream), str(vault)], check=True)
+    url = "git@github-example:DiracSpace/Personal-Vault.git"
+    subprocess.run(["git", "-C", str(vault), "remote", "set-url", "origin", url], check=True)
+    return vault, upstream
+
+
+def fetch_from(vault: Path, upstream: Path) -> None:
+    refspec = "+refs/heads/*:refs/remotes/origin/*"
+    subprocess.run(["git", "-C", str(vault), "fetch", "--quiet", str(upstream), refspec], check=True)
+
+
+def test_a_vault_in_step_with_its_upstream_is_ready(tmp_path):
+    make_vault_clone(tmp_path)
+
+    check = setup_check.check_vault_clone(tmp_path)
+
+    assert check.status == "ready"
+    assert check.fix == ""
+
+
+def test_a_vault_behind_its_upstream_is_fast_forwarded(tmp_path):
+    vault, upstream = make_vault_clone(tmp_path)
+    commit(upstream, "second")
+    fetch_from(vault, upstream)
+
+    check = setup_check.check_vault_clone(tmp_path)
+
+    assert check.status == "warn"
+    assert "1 commit(s) behind" in check.detail
+    assert check.fix == f'git -C "{vault}" pull --ff-only'
+
+
+@pytest.mark.parametrize("behind", [False, True])
+def test_a_vault_with_local_commits_gets_no_command(tmp_path, behind):
+    vault, upstream = make_vault_clone(tmp_path)
+    commit(vault, "local")
+    if behind:
+        commit(upstream, "second")
+        fetch_from(vault, upstream)
+
+    check = setup_check.check_vault_clone(tmp_path)
+
+    assert check.status == "warn"
+    assert "1 commit(s) ahead" in check.detail
+    assert ("a fast-forward cannot settle it" in check.detail) is behind
+    assert ("not pushed" in check.detail) is not behind
+    assert check.fix == ""
+
+
+def test_a_vault_with_no_upstream_says_it_was_not_compared(tmp_path):
+    vault, _ = make_vault_clone(tmp_path)
+    subprocess.run(["git", "-C", str(vault), "branch", "--unset-upstream"], check=True)
+
+    check = setup_check.check_vault_clone(tmp_path)
+
+    assert check.status == "warn"
+    assert "behind was not checked" in check.detail
+    assert check.fix == ""
+
+
+@pytest.mark.parametrize("inside_another_repository", [False, True])
+def test_a_vault_folder_that_is_not_a_clone_is_left_alone(tmp_path, inside_another_repository):
+    vault_remote = "git@github.com:DiracSpace/Personal-Vault.git"
+    root = make_repository(tmp_path / "root", vault_remote) if inside_another_repository else tmp_path
+    (root / "Personal-Vault").mkdir(parents=True)
+
+    check = setup_check.check_vault_clone(root)
+
+    assert check.status == "warn"
+    assert "is not a clone of Personal-Vault" in check.detail
+    assert check.fix == ""
+
+
+def test_a_vault_folder_holding_another_repository_is_left_alone(tmp_path):
+    make_repository(tmp_path / "Personal-Vault", "git@github.com:someone/else.git")
+
+    check = setup_check.check_vault_clone(tmp_path)
+
+    assert check.status == "warn"
+    assert "is not a clone of Personal-Vault" in check.detail
+    assert check.fix == ""
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["git@github.com:DiracSpace/Personal-Vault.git", "https://github.com/DiracSpace/Personal-Vault"],
+)
+def test_the_vault_is_recognised_by_any_form_of_its_remote(tmp_path, url):
+    vault, _ = make_vault_clone(tmp_path)
+    subprocess.run(["git", "-C", str(vault), "remote", "set-url", "origin", url], check=True)
+
+    assert setup_check.check_vault_clone(tmp_path).status == "ready"
+
+
+def test_missing_vault_notes_point_at_the_vault_clone_check(tmp_path):
+    fix = setup_check.check_vault(tmp_path).fix
+
+    assert "see vault-clone" in fix
+    assert "up to date" in fix
+
+
 def test_missing_vault_notes_are_listed(tmp_path):
     (tmp_path / "Personal-Vault" / "EdWire" / "Architecture").mkdir(parents=True)
 
@@ -177,6 +312,35 @@ def test_clones_without_a_world_are_listed(tmp_path):
 
     assert check.status == "needed"
     assert check.detail.endswith("clone(s): constelutions/FincaApp")
+
+
+def test_a_vault_clone_without_a_world_is_listed(tmp_path):
+    vault, _ = make_vault_clone(tmp_path)
+
+    unstamped = setup_check.check_clones(tmp_path)
+    subprocess.run(["git", "-C", str(vault), "config", "--local", "claude.world", "vault"], check=True)
+
+    assert unstamped.status == "needed"
+    assert unstamped.detail.endswith("clone(s): Personal-Vault")
+    assert setup_check.check_clones(tmp_path).status == "ready"
+
+
+def test_clones_only_mention_the_vault_when_it_is_there(tmp_path):
+    without_vault = setup_check.check_clones(tmp_path)
+    vault, _ = make_vault_clone(tmp_path)
+    subprocess.run(["git", "-C", str(vault), "config", "--local", "claude.world", "vault"], check=True)
+
+    assert without_vault.detail == "every clone under the world folders has claude.world"
+    assert (
+        setup_check.check_clones(tmp_path).detail
+        == "the Vault and every clone under the world folders have claude.world"
+    )
+
+
+def test_a_folder_that_is_not_the_vault_is_not_counted_as_a_clone(tmp_path):
+    make_repository(tmp_path / "Personal-Vault", "git@github.com:someone/else.git")
+
+    assert setup_check.check_clones(tmp_path).status == "ready"
 
 
 def test_a_second_clone_of_this_repository_is_a_warning(tmp_path):
@@ -294,6 +458,7 @@ def test_check_prints_every_area_as_json(tmp_path):
         "claude-home",
         "tools",
         "workspace-root",
+        "vault-clone",
         "worlds-file",
         "vault-notes",
         "world-hooks",

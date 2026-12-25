@@ -111,12 +111,13 @@ Then, in a Claude session, run `/setup`. It checks each piece a machine needs an
 | --- | --- |
 | `claude-home` | `~/.claude` is the clone sessions load, in step with `origin/main`, with no second clone |
 | `workspace-root` | `CLAUDE_WORKSPACE_ROOT` in `~/.claude/settings.json` (`env`): the folder holding the world folders and Personal-Vault (default `~/Documents`) |
+| `vault-clone` | Personal-Vault is cloned under the workspace root, and fast-forwarded when it is behind |
 | `worlds-file`, `vault-notes` | The private worlds file and the Vault's `Architecture/` notes exist (never read) |
 | `world-hooks`, `install-gate` | The SessionStart and SubagentStart hooks, and the package install gate |
 | `public-guard` | The [public guard](#public-guard) hook, on both the Bash and PowerShell tools |
 | `conventions` | `claudeMdExcludes` keeps the large synced convention rules out of every session |
 | `claude-sync` | Optional: synced content is active. Only a warning when the command ([ClaudeSync](https://github.com/DiracSpace/ClaudeSync)) or the lock file is missing |
-| `clones` | Every clone has `claude.world` |
+| `clones` | Every clone, the Vault included, has `claude.world` |
 
 `/setup check` only reports. Running it again is always safe.
 

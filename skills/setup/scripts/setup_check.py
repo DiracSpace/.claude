@@ -29,6 +29,7 @@ from pathlib import Path
 
 ROOT_VARIABLE = "CLAUDE_WORKSPACE_ROOT"
 REPOSITORY = ("diracspace", ".claude")
+VAULT_REPOSITORY = ("diracspace", "personal-vault")
 WORLD_FOLDERS = ("edwire", "constelutions", "personal")
 VAULT_FOLDERS = ("EdWire", "Constelutions")
 REQUIRED_TOOLS = ("git", "uv", "gh")
@@ -43,6 +44,8 @@ CONVENTION_RULES = (
     "domain-driven-design.md",
     "design-patterns.md",
 )
+# The SSH host is left for the developer to pick: an alias of theirs does not belong in this public repository.
+VAULT_URL = "git@<ssh-host>:DiracSpace/Personal-Vault.git"
 CONVENTIONS_SOURCE = "alexcr97"
 CLAUDE_SYNC_SOURCE = "https://github.com/DiracSpace/ClaudeSync"
 ROOT_CANDIDATES = ("Documents", "Proyectos", "Projects", "projects", "src", "code")
@@ -125,6 +128,14 @@ def is_this_repository(directory: Path) -> bool:
         return False
     remote = git(directory, "remote", "get-url", "origin")
     return remote.returncode == 0 and owner_and_repository(remote.stdout) == REPOSITORY
+
+
+def is_vault_clone(directory: Path) -> bool:
+    # `.git` is tested first: git would otherwise answer for a repository that merely contains the folder.
+    if not (directory / ".git").exists():
+        return False
+    remote = git(directory, "remote", "get-url", "origin")
+    return remote.returncode == 0 and owner_and_repository(remote.stdout) == VAULT_REPOSITORY
 
 
 def world_repositories(root: Path) -> list[Path]:
@@ -223,6 +234,26 @@ def check_worlds_file(root: Path | None) -> Check:
     )
 
 
+def check_vault_clone(root: Path | None) -> Check:
+    if root is None or not root.is_dir():
+        return Check("vault-clone", "needed", "unknown until the workspace root is set")
+    vault: Path = root / "Personal-Vault"
+    if not vault.exists():
+        return Check("vault-clone", "needed", f"no {vault}", f'git clone {VAULT_URL} "{vault}"')
+    if not is_vault_clone(vault):
+        return Check("vault-clone", "warn", f"{vault} is not a clone of Personal-Vault, so it is left alone")
+    counted = git(vault, "rev-list", "--left-right", "--count", "HEAD...@{upstream}")
+    if counted.returncode != 0:
+        return Check("vault-clone", "warn", f"{vault} has no known upstream, so behind was not checked")
+    ahead, behind = (int(count) for count in counted.stdout.split())
+    if ahead:
+        state: str = f"{behind} behind, so a fast-forward cannot settle it" if behind else "not pushed"
+        return Check("vault-clone", "warn", f"{vault}: {ahead} commit(s) ahead, {state}")
+    if behind:
+        return Check("vault-clone", "warn", f"{vault}: {behind} commit(s) behind", f'git -C "{vault}" pull --ff-only')
+    return Check("vault-clone", "ready", f"{vault} is in step with its upstream, as of the last fetch")
+
+
 def check_vault(root: Path | None) -> Check:
     if root is None:
         return Check("vault-notes", "needed", "unknown until the workspace root is set")
@@ -232,7 +263,12 @@ def check_vault(root: Path | None) -> Check:
         if not (root / "Personal-Vault" / folder / "Architecture").is_dir()
     ]
     if missing:
-        return Check("vault-notes", "needed", f"missing: {', '.join(missing)}", "clone or pull Personal-Vault")
+        return Check(
+            "vault-notes",
+            "needed",
+            f"missing: {', '.join(missing)}",
+            "see vault-clone; notes missing from an up to date Vault are only reported",
+        )
     return Check("vault-notes", "ready", f"Architecture notes for {', '.join(VAULT_FOLDERS)}")
 
 
@@ -395,9 +431,12 @@ def check_claude_sync(home: Path, which=shutil.which) -> Check:
 def check_clones(root: Path | None) -> Check:
     if root is None:
         return Check("clones", "needed", "unknown until the workspace root is set")
+    vault: Path = root / "Personal-Vault"
+    vault_found: bool = is_vault_clone(vault)
+    repositories: list[Path] = world_repositories(root) + ([vault] if vault_found else [])
     unset: list[str] = [
         path.relative_to(root).as_posix()
-        for path in world_repositories(root)
+        for path in repositories
         if git(path, "config", "--local", "--get", "claude.world").returncode != 0
     ]
     if unset:
@@ -407,7 +446,9 @@ def check_clones(root: Path | None) -> Check:
             f"no claude.world in {len(unset)} clone(s): {', '.join(unset)}",
             "scripts/clone-workspace.sh (backfills every listed clone) or /repo-world in each",
         )
-    return Check("clones", "ready", "every clone under the world folders has claude.world")
+    counted: str = "the Vault and every clone" if vault_found else "every clone"
+    verb: str = "have" if vault_found else "has"
+    return Check("clones", "ready", f"{counted} under the world folders {verb} claude.world")
 
 
 def check_remote_env(system: str | None = None, which=shutil.which, runner=subprocess.run) -> Check:
@@ -481,6 +522,7 @@ def run_checks(environ: Mapping[str, str], which=shutil.which) -> list[Check]:
         check_claude_home(home, root),
         check_tools(which),
         check_root(settings, environ, Path.home()),
+        check_vault_clone(root),
         check_worlds_file(root),
         check_vault(root),
         check_world_hooks(settings),
