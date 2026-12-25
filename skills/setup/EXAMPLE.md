@@ -30,7 +30,7 @@ Set CLAUDE_WORKSPACE_ROOT = /home/me/Proyectos in ~/.claude/settings.json.
 
 needed  vault-clone     no /home/me/Proyectos/Personal-Vault
 
-The worlds file and the architecture notes live in the private Vault. Which SSH host should
+The architecture notes live in the private Vault, and the worlds file goes inside it. Which SSH host should
 the repository URL use?
 > <ssh-host>
 I'll run:
@@ -48,7 +48,7 @@ OK to run it?
 | claude-home | ready |
 | workspace-root | fixed |
 | vault-clone | fixed |
-| worlds-file | still needed: the clone did not bring `Personal-Vault/Workspace/worlds.env`. |
+| worlds-file | still needed: `Personal-Vault/Workspace/worlds.env` is not committed, so a clone never brings it. |
 | world-hooks | fixed |
 | install-gate | fixed |
 | conventions | fixed |
