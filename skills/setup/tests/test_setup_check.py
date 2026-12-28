@@ -1,5 +1,7 @@
 import json
+import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -199,9 +201,9 @@ def make_vault_clone(root: Path) -> tuple[Path, Path]:
     return vault, upstream
 
 
-def fetch_from(vault: Path, upstream: Path) -> None:
+def fetch_from(clone: Path, upstream: Path) -> None:
     refspec = "+refs/heads/*:refs/remotes/origin/*"
-    subprocess.run(["git", "-C", str(vault), "fetch", "--quiet", str(upstream), refspec], check=True)
+    subprocess.run(["git", "-C", str(clone), "fetch", "--quiet", str(upstream), refspec], check=True)
 
 
 def test_a_vault_in_step_with_its_upstream_is_ready(tmp_path):
@@ -366,6 +368,208 @@ def test_a_home_that_is_not_this_repository_is_needed(tmp_path):
     home = make_repository(tmp_path / "home", "git@github.com:someone/.claude.git")
 
     assert setup_check.check_claude_home(home, None).status == "needed"
+
+
+def change(repository: Path, name: str, content: str) -> None:
+    """Write the file and commit it."""
+    (repository / name).parent.mkdir(parents=True, exist_ok=True)
+    (repository / name).write_text(content, encoding="utf-8")
+    subprocess.run(["git", "-C", str(repository), "add", name], check=True)
+    commit(repository, name)
+
+
+def make_home_clone(tmp_path: Path) -> tuple[Path, Path]:
+    """A clone of this repository on main, with the local repository that stands in for origin."""
+    upstream = make_repository(tmp_path / "upstream")
+    change(upstream, "notes.md", "first")
+    subprocess.run(["git", "-C", str(upstream), "branch", "-M", "main"], check=True)
+    home = tmp_path / "home"
+    subprocess.run(["git", "clone", "--quiet", str(upstream), str(home)], check=True)
+    url = "git@github.com:DiracSpace/.claude.git"
+    subprocess.run(["git", "-C", str(home), "remote", "set-url", "origin", url], check=True)
+    return home, upstream
+
+
+@pytest.mark.parametrize(
+    ("second_clone", "advice"),
+    [(False, ""), (True, "; remove the other clones by hand once their work is pushed")],
+)
+def test_a_home_only_behind_on_main_is_fast_forwarded(tmp_path, second_clone, advice):
+    home, upstream = make_home_clone(tmp_path)
+    commit(upstream, "second")
+    fetch_from(home, upstream)
+    if second_clone:
+        make_repository(tmp_path / "root" / "personal" / ".claude", "git@github.com:DiracSpace/.claude.git")
+
+    check = setup_check.check_claude_home(home, tmp_path / "root")
+
+    assert check.status == "warn"
+    assert "1 commit(s) behind origin/main" in check.detail
+    assert check.fix == f'git -C "{home}" pull --ff-only --no-rebase origin main' + advice
+
+
+@pytest.mark.parametrize("staged", [False, True])
+@pytest.mark.parametrize("name", ["notes.md", "new.md"])
+def test_a_home_whose_uncommitted_file_the_pull_would_overwrite_is_offered_no_command(tmp_path, name, staged):
+    home, upstream = make_home_clone(tmp_path)
+    change(upstream, name, "theirs")
+    fetch_from(home, upstream)
+    (home / name).write_text("mine", encoding="utf-8")
+    if staged:
+        subprocess.run(["git", "-C", str(home), "add", name], check=True)
+
+    check = setup_check.check_claude_home(home, None)
+
+    assert check.status == "warn"
+    assert "git would refuse the fast-forward: " in check.detail
+    assert f"'{name}'" in check.detail
+    assert check.fix == ""
+
+
+def leave_an_unmerged_file(home: Path) -> None:
+    """A conflict in notes.md that nobody resolved, as a stash that does not apply cleanly leaves it."""
+    command = ["git", "-C", str(home), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    (home / "notes.md").write_text("stashed", encoding="utf-8")
+    subprocess.run([*command, "stash", "--quiet"], check=True)
+    (home / "notes.md").write_text("staged", encoding="utf-8")
+    subprocess.run([*command, "add", "notes.md"], check=True)
+    subprocess.run([*command, "stash", "apply", "--quiet"], capture_output=True, check=False)
+
+
+def leave_a_file_where_a_folder_arrives(home: Path) -> None:
+    (home / "sub").write_text("mine", encoding="utf-8")
+
+
+def delete_the_file(home: Path) -> None:
+    (home / "notes.md").unlink()
+
+
+def stage_the_incoming_edit(home: Path) -> None:
+    (home / "notes.md").write_text("theirs", encoding="utf-8")
+    subprocess.run(["git", "-C", str(home), "add", "notes.md"], check=True)
+
+
+def touch_the_file(home: Path) -> None:
+    os.utime(home / "notes.md", (0, 0))
+
+
+def status_of(repository: Path) -> str:
+    command = ["git", "-C", str(repository), "status", "--porcelain"]
+    return subprocess.run(command, capture_output=True, text=True, check=True).stdout
+
+
+@pytest.mark.parametrize(
+    ("incoming", "leave", "named"),
+    [("new.md", leave_an_unmerged_file, ""), ("sub/new.md", leave_a_file_where_a_folder_arrives, "'sub'")],
+)
+def test_a_home_git_would_refuse_to_fast_forward_is_offered_no_command(tmp_path, incoming, leave, named):
+    home, upstream = make_home_clone(tmp_path)
+    change(upstream, incoming, "theirs")
+    fetch_from(home, upstream)
+    leave(home)
+    before = status_of(home)
+
+    check = setup_check.check_claude_home(home, None)
+
+    assert "git would refuse the fast-forward: " in check.detail
+    assert named in check.detail
+    assert check.fix == ""
+    assert status_of(home) == before
+
+
+@pytest.mark.parametrize("leave", [delete_the_file, stage_the_incoming_edit, touch_the_file])
+def test_a_home_git_would_fast_forward_over_local_changes_is_offered_the_pull(tmp_path, leave):
+    home, upstream = make_home_clone(tmp_path)
+    change(upstream, "notes.md", "theirs")
+    fetch_from(home, upstream)
+    leave(home)
+
+    check = setup_check.check_claude_home(home, None)
+    subprocess.run(["git", "-C", str(home), "remote", "set-url", "origin", str(upstream)], check=True)
+    subprocess.run(shlex.split(check.fix), check=True)
+
+    assert (home / "notes.md").read_text(encoding="utf-8") == "theirs"
+
+
+def test_the_offered_pull_runs_over_uncommitted_files_for_someone_who_pulls_with_rebase(tmp_path):
+    home, upstream = make_home_clone(tmp_path)
+    change(upstream, "new.md", "theirs")
+    fetch_from(home, upstream)
+    (home / "notes.md").write_text("mine", encoding="utf-8")
+    subprocess.run(["git", "-C", str(home), "config", "pull.rebase", "true"], check=True)
+
+    check = setup_check.check_claude_home(home, None)
+    subprocess.run(["git", "-C", str(home), "remote", "set-url", "origin", str(upstream)], check=True)
+    subprocess.run(shlex.split(check.fix), check=True)
+
+    assert (home / "new.md").read_text(encoding="utf-8") == "theirs"
+    assert (home / "notes.md").read_text(encoding="utf-8") == "mine"
+
+
+def test_a_home_with_uncommitted_files_the_pull_leaves_alone_is_fast_forwarded(tmp_path):
+    home, upstream = make_home_clone(tmp_path)
+    change(upstream, "new.md", "theirs")
+    fetch_from(home, upstream)
+    (home / "notes.md").write_text("mine", encoding="utf-8")
+    (home / "scratch.md").write_text("mine", encoding="utf-8")
+
+    check = setup_check.check_claude_home(home, None)
+
+    assert check.detail == "1 commit(s) behind origin/main"
+    assert check.fix == f'git -C "{home}" pull --ff-only --no-rebase origin main'
+
+
+@pytest.mark.parametrize(
+    ("second_clone", "fix"),
+    [(False, ""), (True, "remove the other clones by hand once their work is pushed")],
+)
+def test_a_diverged_home_is_offered_no_pull(tmp_path, second_clone, fix):
+    home, upstream = make_home_clone(tmp_path)
+    commit(home, "local")
+    commit(upstream, "second")
+    fetch_from(home, upstream)
+    if second_clone:
+        make_repository(tmp_path / "root" / "personal" / ".claude", "git@github.com:DiracSpace/.claude.git")
+
+    check = setup_check.check_claude_home(home, tmp_path / "root")
+
+    assert check.status == "warn"
+    assert "1 commit(s) behind origin/main" in check.detail
+    assert "1 commit(s) ahead of origin/main" in check.detail
+    assert "a fast-forward cannot settle it" in check.detail
+    assert check.fix == fix
+
+
+def test_a_home_only_ahead_is_offered_no_command(tmp_path):
+    home, _ = make_home_clone(tmp_path)
+    commit(home, "local")
+
+    check = setup_check.check_claude_home(home, None)
+
+    assert check.status == "warn"
+    assert check.detail == "1 commit(s) ahead of origin/main"
+    assert check.fix == ""
+
+
+@pytest.mark.parametrize("diverged", [False, True])
+@pytest.mark.parametrize(
+    ("switch", "where"),
+    [(["--create", "feat/x"], "on branch feat/x, not main"), (["--detach"], "on a detached HEAD, not main")],
+)
+def test_a_home_behind_and_off_main_is_offered_no_command(tmp_path, switch, where, diverged):
+    home, upstream = make_home_clone(tmp_path)
+    subprocess.run(["git", "-C", str(home), "switch", "--quiet", *switch], check=True)
+    if diverged:
+        commit(home, "local")
+    commit(upstream, "second")
+    fetch_from(home, upstream)
+
+    check = setup_check.check_claude_home(home, None)
+
+    assert check.status == "warn"
+    assert where in check.detail
+    assert ("a fast-forward cannot settle it" in check.detail) is diverged
+    assert check.fix == ""
 
 
 def test_missing_tools(tmp_path):

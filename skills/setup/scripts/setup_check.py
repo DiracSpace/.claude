@@ -152,6 +152,17 @@ def world_repositories(root: Path) -> list[Path]:
     return found
 
 
+def find_fast_forward_blocker(home: Path) -> str:
+    """Why git would refuse to fast-forward to origin/main, from its own dry run. Empty when it would not."""
+    # The dry run trusts the index's cached file details, so a touched but unchanged file would read as edited.
+    git(home, "update-index", "-q", "--refresh")
+    dry_run = git(home, "read-tree", "-n", "-m", "-u", "HEAD", "origin/main")
+    if dry_run.returncode == 0:
+        return ""
+    reason, *_ = dry_run.stderr.strip().splitlines() or ["git gave no reason"]
+    return reason.removeprefix("error: ").removeprefix("fatal: ")
+
+
 def check_claude_home(home: Path, root: Path | None) -> Check:
     if not is_this_repository(home):
         return Check(
@@ -163,6 +174,7 @@ def check_claude_home(home: Path, root: Path | None) -> Check:
     counted = git(home, "rev-list", "--left-right", "--count", "HEAD...origin/main")
     counts: list[str] = counted.stdout.split() if counted.returncode == 0 else []
     ahead, behind = (int(counts[0]), int(counts[1])) if len(counts) == 2 else (0, 0)
+    branch: str = git(home, "symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip()
     others: list[Path] = (
         [path for path in world_repositories(root) if is_this_repository(path) and path.resolve() != home.resolve()]
         if root
@@ -173,11 +185,22 @@ def check_claude_home(home: Path, root: Path | None) -> Check:
         notes.append(f"{behind} commit(s) behind origin/main")
     if ahead:
         notes.append(f"{ahead} commit(s) ahead of origin/main")
+    if ahead and behind:
+        notes.append("a fast-forward cannot settle it")
+    if behind and branch != "main":
+        where: str = f"branch {branch}" if branch else "a detached HEAD"
+        notes.append(f"on {where}, not main")
+    is_only_behind_on_main: bool = behind > 0 and not ahead and branch == "main"
+    blocker: str = find_fast_forward_blocker(home) if is_only_behind_on_main else ""
+    if blocker:
+        notes.append(f"git would refuse the fast-forward: {blocker}")
     if others:
         notes.append("other clones that sessions never load: " + ", ".join(str(path) for path in others))
     if not notes:
         return Check("claude-home", "ready", f"{home} is the clone sessions load, in step with origin/main")
-    fix: str = "git -C ~/.claude pull --ff-only" if behind else ""
+    # --no-rebase: with pull.rebase set, git refuses any uncommitted change, even one the pull does not touch.
+    pull: str = f'git -C "{home}" pull --ff-only --no-rebase origin main'
+    fix: str = pull if is_only_behind_on_main and not blocker else ""
     if others:
         fix = (fix + "; " if fix else "") + "remove the other clones by hand once their work is pushed"
     return Check("claude-home", "warn", "; ".join(notes), fix)
