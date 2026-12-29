@@ -670,6 +670,7 @@ def test_check_prints_every_area_as_json(tmp_path):
         "public-guard",
         "conventions",
         "plugins",
+        "vault-plugins",
         "claude-sync",
         "clones",
         "remote-env",
@@ -783,3 +784,62 @@ def test_plugins_treats_a_non_dict_enabled_plugins_as_empty(tmp_path):
     check = setup_check.check_plugins({"enabledPlugins": ["work@mine"]}, tmp_path)
 
     assert check.status == "warn"
+
+
+def write_vault_marketplace(root: Path) -> Path:
+    make_vault_clone(root)
+    folder: Path = root / "Personal-Vault" / "Workspace" / "claude-plugins"
+    (folder / ".claude-plugin").mkdir(parents=True)
+    manifest = {"name": "private", "plugins": [{"name": "servers"}]}
+    (folder / ".claude-plugin" / "marketplace.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return folder
+
+
+def test_vault_plugins_are_unknown_without_a_root_folder(tmp_path):
+    check = setup_check.check_vault_plugins({}, tmp_path, None)
+
+    assert check.status == "needed"
+
+
+def test_vault_plugins_are_unknown_until_the_vault_is_cloned(tmp_path):
+    check = setup_check.check_vault_plugins({}, tmp_path, tmp_path)
+
+    assert check.status == "warn"
+    assert "until the Vault is cloned" in check.detail
+
+
+def test_vault_plugins_are_not_offered_from_a_folder_that_is_not_the_vault(tmp_path):
+    folder: Path = tmp_path / "Personal-Vault" / "Workspace" / "claude-plugins" / ".claude-plugin"
+    folder.mkdir(parents=True)
+    (folder / "marketplace.json").write_text('{"name": "other", "plugins": [{"name": "x"}]}', encoding="utf-8")
+
+    check = setup_check.check_vault_plugins({}, tmp_path, tmp_path)
+
+    assert check.status == "warn"
+    assert check.fix == ""
+
+
+def test_vault_plugins_is_ready_when_the_vault_ships_none(tmp_path):
+    make_vault_clone(tmp_path)
+
+    check = setup_check.check_vault_plugins({}, tmp_path, tmp_path)
+
+    assert check.status == "ready"
+    assert "ships no plugins" in check.detail
+
+
+def test_vault_plugins_offers_the_vault_marketplace_and_its_plugins(tmp_path):
+    folder = write_vault_marketplace(tmp_path)
+
+    check = setup_check.check_vault_plugins({}, tmp_path / "home", tmp_path)
+
+    assert (check.name, check.status) == ("vault-plugins", "warn")
+    assert check.fix == f'claude plugin marketplace add "{folder}"; claude plugin install servers@private'
+
+
+def test_vault_plugins_is_ready_when_every_one_is_enabled(tmp_path):
+    write_vault_marketplace(tmp_path)
+
+    check = setup_check.check_vault_plugins({"enabledPlugins": {"servers@private": True}}, tmp_path, tmp_path)
+
+    assert (check.name, check.status) == ("vault-plugins", "ready")

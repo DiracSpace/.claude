@@ -18,3 +18,4 @@ Reach a world's remote environment only through the `remote-env` skill. It reach
 - **Log exports go to `<root>/dumps/remote-env/`,** beside the world folders, and are deleted once the issue is resolved. Production logs may be exported under the approval to read them; this outranks the rule against saving production results in `connections.md`.
 - **Never save a production database result to a file.**
 - **A refusal is final.** Report its reason and ask; never look for another way in.
+- **An MCP server from a Vault plugin is the one other way in,** and the tiers above still apply: on production, reads after the same yes and never a write. Give it a read-only credential where the server offers one.

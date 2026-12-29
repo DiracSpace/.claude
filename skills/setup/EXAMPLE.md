@@ -52,6 +52,7 @@ OK to run it?
 | world-hooks | fixed |
 | install-gate | fixed |
 | conventions | fixed |
+| vault-plugins | still needed: `<name>@<marketplace>` is installed, with options to enter with `/plugin configure`. |
 | clones | still needed: waits for the worlds file, then `scripts/clone-workspace.sh` |
 
 Start a new session in a world repository: its first message shows the world bootstrap.
