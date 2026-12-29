@@ -501,40 +501,57 @@ def check_remote_env(system: str | None = None, which=shutil.which, runner=subpr
     return Check("remote-env", "ready", "Tailscale is running and an OS secret store is available")
 
 
-def own_plugins(home: Path) -> tuple[str, list[str]]:
-    """The marketplace name and plugin names this repository publishes, from its manifest."""
+def marketplace_plugins(folder: Path) -> tuple[str, list[str]]:
+    """The marketplace name and plugin names a folder publishes, from its manifest."""
     try:
-        manifest = json.loads((home / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
+        manifest = json.loads((folder / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
         return str(manifest["name"]), [str(plugin["name"]) for plugin in manifest["plugins"]]
     except OSError, ValueError, KeyError, TypeError:
         return "", []
 
 
-def check_plugins(settings: Mapping, home: Path) -> Check:
-    """Skills inside a plugin are invisible to the model until the plugin is enabled. Only warns."""
-    marketplace, names = own_plugins(home)
+def check_plugins(settings: Mapping, home: Path, *, source: Path | None = None, check_name: str = "plugins") -> Check:
+    """Nothing inside a plugin reaches a session until the plugin is enabled. Only warns.
+
+    `source` is the folder of the marketplace to check, this repository's (`home`) by default.
+    """
+    source = source or home
+    marketplace, names = marketplace_plugins(source)
     if not names:
-        return Check("plugins", "warn", "cannot read .claude-plugin/marketplace.json, so plugins are unchecked")
+        return Check(check_name, "warn", "cannot read .claude-plugin/marketplace.json, so plugins are unchecked")
     enabled = settings.get("enabledPlugins")
     enabled = enabled if isinstance(enabled, dict) else {}
     missing = [name for name in names if not enabled.get(f"{name}@{marketplace}")]
     if not missing:
-        return Check("plugins", "ready", f"every {marketplace} plugin is enabled")
+        return Check(check_name, "ready", f"every {marketplace} plugin is enabled")
     known_file = home / "plugins" / "known_marketplaces.json"
     try:
         known = marketplace in json.loads(known_file.read_text(encoding="utf-8"))
     except OSError, ValueError, TypeError:
         known = False
-    steps = [] if known else [f'claude plugin marketplace add "{home}"']
+    steps = [] if known else [f'claude plugin marketplace add "{source}"']
     for name in missing:
         verb = "enable" if f"{name}@{marketplace}" in enabled else "install"
         steps.append(f"claude plugin {verb} {name}@{marketplace}")
     return Check(
-        "plugins",
+        check_name,
         "warn",
-        f"{', '.join(missing)} not enabled: the model cannot see their skills",
+        f"{', '.join(missing)} not enabled: the model cannot see their skills or MCP servers",
         "; ".join(steps),
     )
+
+
+def check_vault_plugins(settings: Mapping, home: Path, root: Path | None) -> Check:
+    """The Vault may ship its own marketplace, for plugins that must not be public."""
+    if root is None:
+        return Check("vault-plugins", "needed", "unknown until the workspace root is set")
+    # A warning, not `needed`: only the Vault's owner can clone it.
+    if not is_vault_clone(root / "Personal-Vault"):
+        return Check("vault-plugins", "warn", "unknown until the Vault is cloned")
+    folder: Path = root / "Personal-Vault" / "Workspace" / "claude-plugins"
+    if not (folder / ".claude-plugin" / "marketplace.json").is_file():
+        return Check("vault-plugins", "ready", "the Vault ships no plugins")
+    return check_plugins(settings, home, source=folder, check_name="vault-plugins")
 
 
 def run_checks(environ: Mapping[str, str], which=shutil.which) -> list[Check]:
@@ -553,6 +570,7 @@ def run_checks(environ: Mapping[str, str], which=shutil.which) -> list[Check]:
         check_public_guard(settings),
         check_conventions(settings, home),
         check_plugins(settings, home),
+        check_vault_plugins(settings, home, root),
         check_claude_sync(home, which),
         check_clones(root),
         check_remote_env(which=which),
