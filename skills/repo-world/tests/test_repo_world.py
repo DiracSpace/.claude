@@ -400,6 +400,7 @@ def test_machine_gaps_point_at_setup(tmp_path, monkeypatch):
 
 def test_outside_a_repository_the_bootstrap_says_no_world_applies(tmp_path):
     environ = ready_machine(tmp_path)
+    set_worlds_file(environ, "")
 
     context, notice = repo_world.session_context(payload(tmp_path), environ)
 
@@ -412,6 +413,84 @@ def test_outside_a_repository_machine_gaps_are_still_reported(tmp_path):
 
     assert "Setup gaps" in context
     assert "Run /setup." in notice
+
+
+def set_worlds_file(environ: dict[str, str], text: str) -> None:
+    repo_world.default_worlds_file(environ).write_text(text, encoding="utf-8")
+
+
+def test_session_context_gives_the_ticket_context_name_of_each_world_that_has_another(tmp_path):
+    environ = ready_machine(tmp_path)
+    set_worlds_file(
+        environ,
+        "EDWIRE_TICKET_CONTEXT=alpha/app\nCONSTELUTIONS_TICKET_CONTEXT=beta\nPERSONAL_TICKET_CONTEXT=personal\n",
+    )
+    repository = make_repository(tmp_path / "workspace" / "constelutions" / "app")
+
+    context, _ = repo_world.session_context(payload(repository), environ)
+
+    assert (
+        "- Ticket skills' `--context`: pass `alpha` for `edwire`, `beta` for `constelutions`."
+        " Both names of a pair mean the same world; say which one you used."
+    ) in context.splitlines()
+    assert context.index("Ticket skills'") < context.index("World bootstrap for")
+
+
+def test_a_clone_holding_a_world_name_is_given_the_value_to_pass_and_how_to_update(tmp_path):
+    environ = ready_machine(tmp_path)
+    set_worlds_file(environ, "CONSTELUTIONS_TICKET_CONTEXT=beta\n")
+    repository = make_repository(tmp_path / "workspace" / "constelutions" / "app")
+    for key, value in (
+        ("claude.world", "constelutions"),
+        ("claude.ticket-context", "constelutions/app"),
+        ("user.email", "s@example.test"),
+    ):
+        subprocess.run(["git", "-C", str(repository), "config", "--local", key, value], check=True)
+
+    context, notice = repo_world.session_context(payload(repository), environ)
+
+    assert (
+        "- This clone's claude.ticket-context is `constelutions/app`: pass `beta/app`. To update the clone,"
+        " after a yes: `git config --local claude.ticket-context beta/app`"
+    ) in context.splitlines()
+    assert "Setup gaps" not in context
+    assert notice == ""
+    assert local(repository, "claude.ticket-context") == "constelutions/app"
+
+
+def test_a_clone_holding_the_ticket_skills_name_is_not_asked_to_update(tmp_path):
+    environ = ready_machine(tmp_path)
+    set_worlds_file(environ, "CONSTELUTIONS_TICKET_CONTEXT=beta\n")
+    repository = make_repository(tmp_path / "workspace" / "constelutions" / "app")
+    subprocess.run(["git", "-C", str(repository), "config", "--local", "claude.ticket-context", "beta/app"], check=True)
+
+    context, _ = repo_world.session_context(payload(repository), environ)
+
+    assert "Ticket skills' `--context`: pass `beta` for `constelutions`." in context
+    assert "This clone's claude.ticket-context" not in context
+
+
+def test_outside_a_repository_the_ticket_context_names_are_still_given(tmp_path):
+    environ = ready_machine(tmp_path)
+    set_worlds_file(environ, "EDWIRE_TICKET_CONTEXT=alpha\n")
+
+    context, _ = repo_world.session_context(payload(tmp_path), environ)
+
+    assert (
+        "- Ticket skills' `--context`: pass `alpha` for `edwire`."
+        " Both names of a pair mean the same world; say which one you used."
+    ) in context.splitlines()
+
+
+def test_an_unreadable_worlds_file_costs_the_ticket_context_line_only(tmp_path):
+    environ = ready_machine(tmp_path)
+    repo_world.default_worlds_file(environ).write_bytes(b"\xff\xfe")
+    repository = make_repository(tmp_path / "workspace" / "constelutions" / "app")
+
+    context, _ = repo_world.session_context(payload(repository), environ)
+
+    assert "World bootstrap for constelutions" in context
+    assert "Ticket skills'" not in context
 
 
 def test_a_long_note_list_is_shortened_and_the_directives_survive(tmp_path):

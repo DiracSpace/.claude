@@ -19,7 +19,10 @@ The keys live in `.git/config` (`git config --local`), so they are never committ
     claude.world            edwire, constelutions, personal or vault
     claude.github-account   the account `gh` runs as in this repository (optional); the SessionStart
                             and CwdChanged hooks export it as GH_TOKEN, so scripts inherit it
-    claude.ticket-context   <namespace>[/<product>] for the ticket-* skills (optional)
+    claude.ticket-context   <namespace>[/<product>] for the ticket skills (optional)
+
+The ticket skills' namespace for a world can differ from the world's name. The worlds file holds
+it, and session-context says which to pass.
 
 The values come from the worlds file, `KEY=value` lines such as `EDWIRE_GIT_EMAIL=...`. It lives in
 the private Personal-Vault, so no email reaches a public repository. A variable already in the
@@ -184,6 +187,41 @@ def world_values(world: str, worlds_file: Path, environ: Mapping[str, str]) -> d
         if value:
             values[key] = value
     return values
+
+
+def ticket_context_names(worlds_file: Path, environ: Mapping[str, str]) -> dict[str, str]:
+    """World -> the namespace the ticket skills know it by, for each world where the two differ.
+
+    This runs inside the SessionStart hook: an unreadable worlds file gives no names, never a lost bootstrap.
+    """
+    names: dict[str, str] = {}
+    for world in WORLDS:
+        try:
+            value: str = world_values(world, worlds_file, environ).get("claude.ticket-context", "")
+        except UsageError:
+            return {}
+        namespace: str = value.partition("/")[0]
+        if namespace and namespace != world:
+            names[world] = namespace
+    return names
+
+
+def ticket_context_lines(names: Mapping[str, str], current: str = "") -> list[str]:
+    """What the session is told before it runs a ticket skill, which reads neither the rules nor git config."""
+    if not names:
+        return []
+    pairs: str = ", ".join(f"`{namespace}` for `{world}`" for world, namespace in names.items())
+    lines: list[str] = [
+        f"- Ticket skills' `--context`: pass {pairs}. Both names of a pair mean the same world; say which one you used."
+    ]
+    namespace, separator, product = current.partition("/")
+    if namespace in names:
+        value: str = f"{names[namespace]}{separator}{product}"
+        lines.append(
+            f"- This clone's claude.ticket-context is `{current}`: pass `{value}`. To update the clone, after a yes:"
+            f" `git config --local claude.ticket-context {shlex.quote(value)}`"
+        )
+    return lines
 
 
 def remote_owner_and_repository(url: str) -> tuple[str, str] | None:
@@ -593,6 +631,7 @@ def session_context(payload: str, environ: Mapping[str, str], signed_out: str | 
     directory, source = read_payload(payload)
     announce: bool = source in ("startup", "clear")
     machine: list[str] = machine_gaps(environ)
+    names: dict[str, str] = ticket_context_names(default_worlds_file(environ), environ)
     lines: list[str] = []
     repo_gaps: list[str] = []
     world: str | None = None
@@ -601,11 +640,13 @@ def session_context(payload: str, environ: Mapping[str, str], signed_out: str | 
         world, how, detected = resolve_world(directory, config, environ)
         lines = ["Repository config for this session (git config --local; see rules/repo-config.md):"]
         lines += [f"- {line}" for line in describe(config)]
+        lines += ticket_context_lines(names, config.get("claude.ticket-context", ("", ""))[0])
         lines += ["", *bootstrap_lines(directory, world, how, environ)]
         repo_gaps = repository_gaps(directory, config, world, detected, environ)
     if not lines:
         # Global CLAUDE.md treats a missing bootstrap as "setup has not run", so say why there is none.
         lines = [f"{BOOTSTRAP_MARKER}: {directory} is not a git repository, so no world applies."]
+        lines += ticket_context_lines(names)
     if not repo_gaps and not machine and not signed_out:
         return cap("\n".join(lines)), ""
     lines += ["", "Setup gaps (the user sees them too):"]

@@ -83,9 +83,11 @@ Each clone keeps its own facts in `.git/config` (`git config --local`), so they 
 | `user.name`, `user.email` | The world's commit identity |
 | `claude.world` | `edwire`, `constelutions`, `personal` or `vault` |
 | `claude.github-account` | The account `gh` runs as in this repository |
-| `claude.ticket-context` | `<namespace>[/<product>]` for the ticket-* skills |
+| `claude.ticket-context` | `<namespace>[/<product>]` for the ticket skills |
 
 The values come from `Personal-Vault/Workspace/worlds.env`, which stays private. `skills/repo-world/worlds.example.env` shows the variable names. A variable already in the environment wins over the file.
+
+The ticket skills can know a world by another name than `claude.world` holds. The SessionStart hook says which to pass, and [`rules/repo-config.md`](rules/repo-config.md) says how to update a clone that holds the old value.
 
 ```claude
 /repo-world setup          # once per machine: the SessionStart hook that shows the keys to Claude

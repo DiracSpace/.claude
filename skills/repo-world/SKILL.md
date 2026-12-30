@@ -12,7 +12,7 @@ Each clone keeps its own facts in `.git/config`, written with `git config --loca
 | `user.name`, `user.email` | The world's commit identity |
 | `claude.world` | `edwire`, `constelutions`, `personal` or `vault` |
 | `claude.github-account` | The account `gh` runs as in this repository |
-| `claude.ticket-context` | `<namespace>[/<product>]` for the ticket-* skills |
+| `claude.ticket-context` | `<namespace>[/<product>]` for the ticket skills |
 
 End state: the repository holds every key the worlds file has for its world, or the user knows which ones are missing or conflict.
 
@@ -44,7 +44,7 @@ repo_world setup
 
 It registers three hooks, replacing earlier entries of this script and keeping everything else in the file:
 
-- **`repo_world session-context`** (SessionStart). It gives the session the repository's keys and the **World bootstrap**: the absolute paths of the world's public docs, its Vault notes (one line per note) and the repository's `CONTEXT.md` and ADRs, with the order to read them in. When the repository or the machine is not fully set up, it also shows the user a warning at startup and tells Claude to offer the fix in its first reply.
+- **`repo_world session-context`** (SessionStart). It gives the session the repository's keys and the **World bootstrap**: the absolute paths of the world's public docs, its Vault notes (one line per note) and the repository's `CONTEXT.md` and ADRs, with the order to read them in. When the repository or the machine is not fully set up, it also shows the user a warning at startup and tells Claude to offer the fix in its first reply. In any folder it also lists the ticket skills' `--context` for each world they know by another name, from the worlds file, and in a clone that still holds the world name it gives the command that updates it.
 - **`repo_world subagent-context`** (SubagentStart). It gives every subagent the world and the same paths in about ten lines.
 - **`repo_world cwd-environment`** (CwdChanged). It points `GH_TOKEN` at the new folder's `claude.github-account`, or clears it when the folder has none. SessionStart does the same for the starting folder, and tells Claude to ask the user for `! gh auth login ...` when `gh` holds no login for the account. On Linux and macOS the env file holds a lookup (`gh auth token --user <account>`), never the token; on Windows PowerShell accepts only plain values, so it holds the token.
 
