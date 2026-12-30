@@ -118,6 +118,7 @@ Then, in a Claude session, run `/setup`. It checks each piece a machine needs an
 | `world-hooks`, `install-gate` | The SessionStart and SubagentStart hooks, and the package install gate |
 | `public-guard` | The [public guard](#public-guard) hook, on both the Bash and PowerShell tools |
 | `conventions` | `claudeMdExcludes` keeps the large synced convention rules out of every session |
+| `vault-plugins` | Optional: the plugins the Vault ships in `Workspace/claude-plugins` are installed, and their options entered. Only a warning |
 | `claude-sync` | Optional: synced content is active. Only a warning when the command ([ClaudeSync](https://github.com/DiracSpace/ClaudeSync)) or the lock file is missing |
 | `clones` | Every clone, the Vault included, has `claude.world` |
 
