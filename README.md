@@ -87,7 +87,7 @@ Each clone keeps its own facts in `.git/config` (`git config --local`), so they 
 
 The values come from `Personal-Vault/Workspace/worlds.env`, which stays private. `skills/repo-world/worlds.example.env` shows the variable names. A variable already in the environment wins over the file.
 
-The ticket skills can know a world by another name than `claude.world` holds. The SessionStart hook says which to pass, and [`rules/repo-config.md`](rules/repo-config.md) says how to update a clone that holds the old value.
+The ticket skills can know a world by another name than `claude.world` holds, and it can differ between machines. Before the first ticket skill, Claude proposes the name to use and waits for a yes, which saves it in the clone ([`rules/repo-config.md`](rules/repo-config.md)).
 
 ```claude
 /repo-world setup          # once per machine: the SessionStart hook that shows the keys to Claude
