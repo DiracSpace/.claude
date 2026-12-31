@@ -8,6 +8,7 @@
     show [dir]                                           print the claude.* keys and the effective identity
     stamp <dir> --world W [--worlds-file F] [--dry-run]  set the missing keys from the worlds file
     brief [dir]                                          print the world bootstrap for a folder
+    ticket-context [dir] [--world W]                     the name to give the ticket skills, or the question to ask
     session-context                                      SessionStart hook: keys, world bootstrap and setup gaps
     subagent-context                                     SubagentStart hook: the world and where its docs are
     cwd-environment                                      CwdChanged hook: point GH_TOKEN at the new folder's account
@@ -19,7 +20,12 @@ The keys live in `.git/config` (`git config --local`), so they are never committ
     claude.world            edwire, constelutions, personal or vault
     claude.github-account   the account `gh` runs as in this repository (optional); the SessionStart
                             and CwdChanged hooks export it as GH_TOKEN, so scripts inherit it
-    claude.ticket-context   <namespace>[/<product>] for the ticket-* skills (optional)
+    claude.ticket-context   <namespace>[/<product>] for the ticket skills (optional)
+
+The ticket skills may know a world by another name, and their folders can differ between machines.
+The world's own name and the namespace in its worlds-file TICKET_CONTEXT are its two names.
+session-context only points to ticket-context, which checks the folders when a ticket skill is about
+to run. It writes nothing.
 
 The values come from the worlds file, `KEY=value` lines such as `EDWIRE_GIT_EMAIL=...`. It lives in
 the private Personal-Vault, so no email reaches a public repository. A variable already in the
@@ -184,6 +190,114 @@ def world_values(world: str, worlds_file: Path, environ: Mapping[str, str]) -> d
         if value:
             values[key] = value
     return values
+
+
+def ticket_context_names(worlds_file: Path, environ: Mapping[str, str]) -> dict[str, str]:
+    """World -> the namespace the ticket skills know it by, for each world where the two differ.
+
+    This runs inside the SessionStart hook: an unreadable worlds file gives no names, never a lost bootstrap.
+    """
+    names: dict[str, str] = {}
+    for world in WORLDS:
+        try:
+            value: str = world_values(world, worlds_file, environ).get("claude.ticket-context", "")
+        except UsageError:
+            return {}
+        namespace: str = value.partition("/")[0]
+        if namespace and namespace != world:
+            names[world] = namespace
+    return names
+
+
+def ticket_context_pointer(names: Mapping[str, str], world: str | None = None) -> str:
+    """One line that says where to find the ticket skills' name; the answer itself waits until it is needed."""
+    command: str = f'uv run --script "{SCRIPT.as_posix()}" ticket-context'
+    if world:
+        lead: str = f"Ticket skills may call `{world}` `{names[world]}`. " if world in names else ""
+    else:
+        pairs: str = ", ".join(f"`{namespace}` for `{known}`" for known, namespace in names.items())
+        lead = f"Ticket skills may use another name for a world: {pairs}. " if pairs else ""
+        command += " --world <world>"
+    return f"- {lead}Before the first ticket skill, run `{command}` and follow what it says."
+
+
+def ticket_home(environ: Mapping[str, str]) -> Path:
+    """Where the ticket skills keep their namespaces: `SDLC_HOME`, else `.sdlc` in the user's home."""
+    override: str = environ.get("SDLC_HOME", "").strip()
+    if override:
+        return Path(override).expanduser()
+    home: str = environ.get("USERPROFILE" if os.name == "nt" else "HOME", "").strip()
+    return (Path(home) if home else Path.home()) / ".sdlc"
+
+
+def has_ticket_scope(home: Path, scope: str) -> bool:
+    """Whether the ticket skills accept `<namespace>[/<product>]`; their `default` folders need not exist."""
+    namespace, _, product = scope.partition("/")
+    if not namespace or (namespace != "default" and not (home / namespace).is_dir()):
+        return False
+    return product in ("", "default") or (home / namespace / product).is_dir()
+
+
+def ticket_context_question(
+    *, world: str, names: Sequence[str], existing: Sequence[str], saved: str, wanted: str, value: str, here: str
+) -> str:
+    """The yes-or-no question to ask. `value` falls short of `wanted` when the ticket skills lack the product."""
+    if not existing:
+        neither: str = " nor ".join(f"`{name}`" for name in names)
+        return f"the ticket skills here have neither {neither} for this world. Set up `{value}` with /sdlc:setup?"
+    lacking: str = f" They have no `{wanted}`." if value != wanted and wanted != saved else ""
+    if saved:
+        opening: str = (
+            f"this clone holds `{saved}`, which the ticket skills here do not have."
+            f" They call this world `{existing[0]}`."
+        )
+    elif existing[0] == world:
+        missing: str = "".join(f", not `{name}`" for name in names if name not in existing)
+        opening = f"this {here} is `{world}`, and the ticket skills here have it under that name{missing}."
+    else:
+        opening = f"this {here} is `{world}`, which the ticket skills here call `{existing[0]}`."
+    also: str = f" `{existing[1]}` also exists there." if len(existing) > 1 else ""
+    return f"{opening}{lacking} Use `{value}`?{also}"
+
+
+def ticket_context_advice(directory: Path, environ: Mapping[str, str], named_world: str | None = None) -> str:
+    """Which name to give the ticket skills here, or the question to ask before giving one."""
+    in_clone: bool = is_repository(directory)
+    config: dict[str, tuple[str, str]] = effective_config(directory) if in_clone else {}
+    saved: str = config.get("claude.ticket-context", ("", ""))[0]
+    home: Path = ticket_home(environ)
+    if has_ticket_scope(home, saved):
+        return f"Ticket skills: use `{saved}`, saved in this clone. Nothing to ask."
+    world: str = named_world or resolve_world(directory, config, environ)[0] or ""
+    if not world:
+        return "Ticket skills: no world is known for this folder. Ask the user which one, then pass --world."
+    unread: str = ""
+    preferred: str = ""
+    try:
+        preferred = world_values(world, default_worlds_file(environ), environ).get("claude.ticket-context", "")
+    except UsageError as error:
+        unread = f"Ticket skills: {error}\n"
+    names: list[str] = [name for name in (preferred.partition("/")[0], world) if name]
+    existing: list[str] = [name for name in names if (home / name).is_dir()]
+    _, separator, product = (saved or preferred).partition("/")
+    namespace: str = (existing or names)[0]
+    wanted: str = f"{namespace}{separator}{product}"
+    value: str = wanted if not existing or has_ticket_scope(home, wanted) else namespace
+    question: str = ticket_context_question(
+        world=world,
+        names=names,
+        existing=existing,
+        saved=saved,
+        wanted=wanted,
+        value=value,
+        here="repository" if in_clone else "folder",
+    )
+    save: str = "There is no clone to save it in, so ask once per session."
+    if in_clone:
+        after: str = "After a yes" if existing else "After a yes, and once it is set up"
+        clone: str = shlex.quote(directory.resolve().as_posix())
+        save = f"{after}: `git -C {clone} config --local claude.ticket-context {shlex.quote(value)}`"
+    return f"{unread}Ask the user, and wait for a yes: {question}\n{save}"
 
 
 def remote_owner_and_repository(url: str) -> tuple[str, str] | None:
@@ -593,6 +707,7 @@ def session_context(payload: str, environ: Mapping[str, str], signed_out: str | 
     directory, source = read_payload(payload)
     announce: bool = source in ("startup", "clear")
     machine: list[str] = machine_gaps(environ)
+    names: dict[str, str] = ticket_context_names(default_worlds_file(environ), environ)
     lines: list[str] = []
     repo_gaps: list[str] = []
     world: str | None = None
@@ -601,11 +716,14 @@ def session_context(payload: str, environ: Mapping[str, str], signed_out: str | 
         world, how, detected = resolve_world(directory, config, environ)
         lines = ["Repository config for this session (git config --local; see rules/repo-config.md):"]
         lines += [f"- {line}" for line in describe(config)]
+        lines.append(ticket_context_pointer(names, world))
         lines += ["", *bootstrap_lines(directory, world, how, environ)]
         repo_gaps = repository_gaps(directory, config, world, detected, environ)
     if not lines:
         # Global CLAUDE.md treats a missing bootstrap as "setup has not run", so say why there is none.
         lines = [f"{BOOTSTRAP_MARKER}: {directory} is not a git repository, so no world applies."]
+        if names:
+            lines.append(ticket_context_pointer(names))
     if not repo_gaps and not machine and not signed_out:
         return cap("\n".join(lines)), ""
     lines += ["", "Setup gaps (the user sees them too):"]
@@ -711,6 +829,10 @@ def run_brief(options: argparse.Namespace, environ: Mapping[str, str]) -> tuple[
     return 0, "\n".join(bootstrap_lines(options.directory, world, how, environ))
 
 
+def run_ticket_context(options: argparse.Namespace, environ: Mapping[str, str]) -> tuple[int, str]:
+    return 0, ticket_context_advice(options.directory, environ, options.world)
+
+
 def run_stamp(options: argparse.Namespace, environ: Mapping[str, str]) -> tuple[int, str]:
     worlds_file: Path = options.worlds_file or default_worlds_file(environ)
     return 0, "\n".join(stamp(options.directory, options.world, worlds_file, environ, options.dry_run))
@@ -773,6 +895,10 @@ def build_parser() -> argparse.ArgumentParser:
         command = commands.add_parser(name)
         command.add_argument("directory", nargs="?", type=Path, default=Path.cwd())
         command.set_defaults(handler=handler)
+    ticket_parser = commands.add_parser("ticket-context")
+    ticket_parser.add_argument("directory", nargs="?", type=Path, default=Path.cwd())
+    ticket_parser.add_argument("--world", choices=WORLDS)
+    ticket_parser.set_defaults(handler=run_ticket_context)
     stamp_parser = commands.add_parser("stamp")
     stamp_parser.add_argument("directory", type=Path)
     stamp_parser.add_argument("--world", required=True, choices=WORLDS)

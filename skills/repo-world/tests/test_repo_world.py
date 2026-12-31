@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -400,6 +401,7 @@ def test_machine_gaps_point_at_setup(tmp_path, monkeypatch):
 
 def test_outside_a_repository_the_bootstrap_says_no_world_applies(tmp_path):
     environ = ready_machine(tmp_path)
+    set_worlds_file(environ, "")
 
     context, notice = repo_world.session_context(payload(tmp_path), environ)
 
@@ -412,6 +414,67 @@ def test_outside_a_repository_machine_gaps_are_still_reported(tmp_path):
 
     assert "Setup gaps" in context
     assert "Run /setup." in notice
+
+
+def set_worlds_file(environ: dict[str, str], text: str) -> None:
+    repo_world.default_worlds_file(environ).write_text(text, encoding="utf-8")
+
+
+def pointer_command() -> str:
+    return f'`uv run --script "{repo_world.SCRIPT.as_posix()}" ticket-context`'
+
+
+def test_session_context_points_to_ticket_context_with_the_worlds_other_name(tmp_path):
+    environ = ready_machine(tmp_path)
+    set_worlds_file(environ, "CONSTELUTIONS_TICKET_CONTEXT=beta\n")
+    repository = make_repository(tmp_path / "workspace" / "constelutions" / "app")
+    subprocess.run(
+        ["git", "-C", str(repository), "config", "--local", "claude.ticket-context", "constelutions/app"], check=True
+    )
+
+    context, _ = repo_world.session_context(payload(repository), environ)
+
+    command = pointer_command()
+    assert (
+        "- Ticket skills may call `constelutions` `beta`."
+        f" Before the first ticket skill, run {command} and follow what it says."
+    ) in context.splitlines()
+    assert context.index("Before the first ticket skill") < context.index("World bootstrap for")
+    assert "git config --local claude.ticket-context" not in context
+
+
+def test_a_world_with_one_name_gets_the_pointer_without_another_name(tmp_path):
+    environ = ready_machine(tmp_path)
+    repository = make_repository(tmp_path / "workspace" / "personal" / "app")
+
+    context, _ = repo_world.session_context(payload(repository), environ)
+
+    assert f"- Before the first ticket skill, run {pointer_command()} and follow what it says." in context.splitlines()
+    assert "Ticket skills may" not in context
+
+
+def test_outside_a_repository_the_pointer_lists_the_worlds_with_two_names(tmp_path):
+    environ = ready_machine(tmp_path)
+    set_worlds_file(environ, "EDWIRE_TICKET_CONTEXT=alpha\nPERSONAL_TICKET_CONTEXT=personal\n")
+
+    context, _ = repo_world.session_context(payload(tmp_path), environ)
+
+    command = pointer_command().removesuffix("`") + " --world <world>`"
+    assert (
+        "- Ticket skills may use another name for a world: `alpha` for `edwire`."
+        f" Before the first ticket skill, run {command} and follow what it says."
+    ) in context.splitlines()
+
+
+def test_an_unreadable_worlds_file_costs_the_worlds_other_name_only(tmp_path):
+    environ = ready_machine(tmp_path)
+    repo_world.default_worlds_file(environ).write_bytes(b"\xff\xfe")
+    repository = make_repository(tmp_path / "workspace" / "constelutions" / "app")
+
+    context, _ = repo_world.session_context(payload(repository), environ)
+
+    assert "World bootstrap for constelutions" in context
+    assert "Ticket skills may" not in context
 
 
 def test_a_long_note_list_is_shortened_and_the_directives_survive(tmp_path):
@@ -823,3 +886,201 @@ def test_the_cwd_hook_exits_cleanly_on_bad_input():
     )
 
     assert (result.returncode, result.stdout) == (0, "")
+
+
+def ticket_machine(tmp_path: Path, *namespaces: str, saved: str | None = None) -> tuple[dict[str, str], Path]:
+    """A clone of a world the ticket skills also call `beta`, and a ticket home holding the given namespaces."""
+    environ = ready_machine(tmp_path)
+    set_worlds_file(environ, "CONSTELUTIONS_TICKET_CONTEXT=beta\n")
+    environ["SDLC_HOME"] = str(tmp_path / "sdlc")
+    for namespace in namespaces:
+        (tmp_path / "sdlc" / namespace).mkdir(parents=True)
+    repository = make_repository(tmp_path / "workspace" / "constelutions" / "app")
+    values = {"claude.world": "constelutions", "claude.ticket-context": saved}
+    for key, value in values.items():
+        if value:
+            subprocess.run(["git", "-C", str(repository), "config", "--local", key, value], check=True)
+    return environ, repository
+
+
+def save_command(repository: Path, value: str) -> str:
+    return f"`git -C {shlex.quote(repository.resolve().as_posix())} config --local claude.ticket-context {value}`"
+
+
+def ticket_context(environ: dict[str, str], *arguments: str) -> str:
+    code, output = repo_world.run(["ticket-context", *arguments], environ)
+    assert code == 0, output
+    return output
+
+
+def test_a_saved_name_the_ticket_skills_have_is_used_without_asking(tmp_path):
+    environ, repository = ticket_machine(tmp_path, "beta/app", saved="beta/app")
+
+    output = ticket_context(environ, str(repository))
+
+    assert output == "Ticket skills: use `beta/app`, saved in this clone. Nothing to ask."
+
+
+def test_with_no_saved_name_it_asks_to_use_the_one_the_ticket_skills_have(tmp_path):
+    environ, repository = ticket_machine(tmp_path, "beta")
+
+    output = ticket_context(environ, str(repository))
+
+    assert output.splitlines() == [
+        "Ask the user, and wait for a yes: this repository is `constelutions`, which the ticket skills here call"
+        " `beta`. Use `beta`?",
+        f"After a yes: {save_command(repository, 'beta')}",
+    ]
+    assert local(repository, "claude.ticket-context") is None
+
+
+def test_a_saved_name_the_ticket_skills_do_not_have_is_offered_an_update(tmp_path):
+    environ, repository = ticket_machine(tmp_path, "beta/app", saved="constelutions/app")
+
+    output = ticket_context(environ, str(repository))
+
+    assert output.splitlines() == [
+        "Ask the user, and wait for a yes: this clone holds `constelutions/app`, which the ticket skills here do not"
+        " have. They call this world `beta`. Use `beta/app`?",
+        f"After a yes: {save_command(repository, 'beta/app')}",
+    ]
+    assert local(repository, "claude.ticket-context") == "constelutions/app"
+
+
+def test_when_the_ticket_skills_have_neither_name_it_proposes_setting_up_the_generic_one(tmp_path):
+    environ, repository = ticket_machine(tmp_path, "elsewhere")
+
+    output = ticket_context(environ, str(repository))
+
+    assert output.splitlines() == [
+        "Ask the user, and wait for a yes: the ticket skills here have neither `beta` nor `constelutions` for this"
+        " world. Set up `beta` with /sdlc:setup?",
+        f"After a yes, and once it is set up: {save_command(repository, 'beta')}",
+    ]
+
+
+def test_when_the_ticket_skills_have_both_names_it_proposes_the_generic_one_and_mentions_the_other(tmp_path):
+    environ, repository = ticket_machine(tmp_path, "beta", "constelutions")
+
+    output = ticket_context(environ, str(repository))
+
+    assert output.splitlines()[0] == (
+        "Ask the user, and wait for a yes: this repository is `constelutions`, which the ticket skills here call"
+        " `beta`. Use `beta`? `constelutions` also exists there."
+    )
+
+
+def test_outside_a_repository_it_proposes_the_same_name_with_nothing_to_save(tmp_path):
+    environ, _ = ticket_machine(tmp_path, "beta")
+    folder = tmp_path / "workspace" / "constelutions" / "notes"
+    folder.mkdir()
+
+    output = ticket_context(environ, str(folder))
+
+    assert output == (
+        "Ask the user, and wait for a yes: this folder is `constelutions`, which the ticket skills here call `beta`."
+        " Use `beta`?\nThere is no clone to save it in, so ask once per session."
+    )
+
+
+def test_outside_the_workspace_the_world_can_be_named(tmp_path):
+    environ, _ = ticket_machine(tmp_path, "beta")
+
+    output = ticket_context(environ, str(tmp_path), "--world", "constelutions")
+
+    assert "which the ticket skills here call `beta`" in output
+
+
+def test_an_unknown_world_is_stated_and_does_not_fail(tmp_path):
+    environ, _ = ticket_machine(tmp_path, "beta")
+
+    output = ticket_context(environ, str(tmp_path))
+
+    assert output == "Ticket skills: no world is known for this folder. Ask the user which one, then pass --world."
+
+
+def test_an_unreadable_worlds_file_is_stated_and_does_not_fail(tmp_path):
+    environ, repository = ticket_machine(tmp_path, "constelutions")
+    repo_world.default_worlds_file(environ).write_bytes(b"\xff\xfe")
+
+    output = ticket_context(environ, str(repository))
+
+    assert output.startswith("Ticket skills: cannot read the worlds file")
+    assert "the ticket skills here have it under that name. Use `constelutions`?" in output
+
+
+def test_when_only_the_worlds_own_name_exists_the_question_says_it_is_not_under_the_other(tmp_path):
+    environ, repository = ticket_machine(tmp_path, "constelutions")
+
+    output = ticket_context(environ, str(repository))
+
+    assert output.splitlines()[0] == (
+        "Ask the user, and wait for a yes: this repository is `constelutions`, and the ticket skills here have it"
+        " under that name, not `beta`. Use `constelutions`?"
+    )
+
+
+def test_a_proposed_product_the_ticket_skills_lack_is_left_out_and_said(tmp_path):
+    environ, repository = ticket_machine(tmp_path, "beta")
+    set_worlds_file(environ, "CONSTELUTIONS_TICKET_CONTEXT=beta/app\n")
+
+    output = ticket_context(environ, str(repository))
+
+    assert output.splitlines() == [
+        "Ask the user, and wait for a yes: this repository is `constelutions`, which the ticket skills here call"
+        " `beta`. They have no `beta/app`. Use `beta`?",
+        f"After a yes: {save_command(repository, 'beta')}",
+    ]
+
+
+def test_a_proposed_product_the_ticket_skills_have_is_kept(tmp_path):
+    environ, repository = ticket_machine(tmp_path, "beta/app")
+    set_worlds_file(environ, "CONSTELUTIONS_TICKET_CONTEXT=beta/app\n")
+
+    output = ticket_context(environ, str(repository))
+
+    assert "Use `beta/app`?" in output
+
+
+def test_a_saved_product_the_ticket_skills_lack_is_offered_an_update(tmp_path):
+    environ, repository = ticket_machine(tmp_path, "beta", saved="beta/app")
+
+    output = ticket_context(environ, str(repository))
+
+    assert output.splitlines() == [
+        "Ask the user, and wait for a yes: this clone holds `beta/app`, which the ticket skills here do not"
+        " have. They call this world `beta`. Use `beta`?",
+        f"After a yes: {save_command(repository, 'beta')}",
+    ]
+
+
+def test_the_default_product_needs_no_folder(tmp_path):
+    environ, repository = ticket_machine(tmp_path, "beta", saved="beta/default")
+
+    output = ticket_context(environ, str(repository))
+
+    assert output == "Ticket skills: use `beta/default`, saved in this clone. Nothing to ask."
+
+
+@pytest.mark.parametrize("with_another_name", [True, False])
+def test_a_repository_with_no_known_world_is_still_pointed_to_ticket_context(tmp_path, with_another_name):
+    environ = ready_machine(tmp_path)
+    set_worlds_file(environ, "EDWIRE_TICKET_CONTEXT=alpha\n" if with_another_name else "")
+    repository = make_repository(tmp_path / "elsewhere")
+
+    context, _ = repo_world.session_context(payload(repository), environ)
+
+    lead = "Ticket skills may use another name for a world: `alpha` for `edwire`. " if with_another_name else ""
+    command = pointer_command().removesuffix("`") + " --world <world>`"
+    assert f"- {lead}Before the first ticket skill, run {command} and follow what it says." in context.splitlines()
+
+
+def test_without_sdlc_home_the_ticket_skills_folder_is_in_the_users_home(tmp_path):
+    environ, repository = ticket_machine(tmp_path)
+    del environ["SDLC_HOME"]
+    environ["HOME"] = environ["USERPROFILE"] = str(tmp_path / "user")
+    (tmp_path / "user" / ".sdlc" / "beta").mkdir(parents=True)
+
+    output = ticket_context(environ, str(repository))
+
+    assert "which the ticket skills here call `beta`. Use `beta`?" in output
